@@ -1,47 +1,60 @@
 #!/bin/bash
-# sentinel — 统一监督 daemon 管理 CLI（配套 sentinel-daemon + sentinel-daemon-keeper）
+# sentinel — 统一监督 daemon 管理 CLI（tmux 名后缀作 source of truth）
 #
-# 用途：取代散在多处的 N 个 watchdog-light bash 进程为单 daemon + watchlist。
-#       worker 撞权限框时 daemon 自动 push 通知给监督者（chore-monitor / manager / self-autobatch）。
+# 后缀模型：tmux 名 `<base>-L<n>-F<n>` opt-in 监督（trust L0-L2 对齐 F0-F4 起点）
+#   L0 = service worker / 全信任（直 Enter；旧名 L1 / blanket-yes）
+#   L1 = safe 清单 → 直 Enter；不安全 → chore-monitor LLM-JUDGE 全 AUTO（旧名 L2 / self-autobatch）
+#   L2 = safe 清单 → 直 Enter；不安全 → chore-monitor med LLM-JUDGE / high PUSH-BUTLER（旧名 L3）
+#   F0 = 5s     service worker / 撞框高频
+#   F1 = 8s     默认 active worker
+#   F2 = 30s    半空闲
+#   F3 = 600s   深空闲
+#   F4 = 3600s  dormant
+#   throttle 按 trust 派生（L0=5s / L1=30s / L2=60s），daemon 内置 TRUST_THROTTLE_SEC
 #
 # 用法：
-#   sentinel start                                            # 起 keeper (nohup) → keeper spawn daemon
-#   sentinel stop                                             # 写 STOP_FLAG + 停 keeper + daemon
-#   sentinel restart                                          # 重启 keeper + daemon
-#   sentinel status                                           # 看 keeper + daemon 双 PID + uptime + entries
+#   sentinel start                                        # 起 keeper (nohup) → keeper spawn daemon
+#   sentinel stop                                         # 写 STOP_FLAG + 停 keeper + daemon
+#   sentinel restart                                      # 重启 keeper + daemon
+#   sentinel status                                       # 看 keeper + daemon 双 PID + uptime + entries
 #
-#   sentinel register <session> <target> [interval] [throttle]
-#                                                            # 加 entry 到 watchlist
-#                                                            # target: chore-monitor / self-autobatch / manager
-#                                                            # interval 默认 8s (chore-monitor 路由) / 5s (self-autobatch) / 8s (manager)
-#                                                            # throttle 默认 60s
-#   sentinel unregister <session>                            # 移除 entry
-#   sentinel set-freq <session> <new-freq-sec>               # 调 entry 的 scan_freq_sec（自适应频率用）
-#                                                            # daemon 5s 内自动 pick up（watchlist 重读机制）
-#   sentinel list                                            # 列 watchlist entries
+#   sentinel register <name> <L0|L1|L2> [F<n>]           # rename tmux 名加 suffix → daemon 自动 discover
+#                                                        # name = 独立 session 名 or ${SERVICE_SESSION} 内 window 名
+#                                                        # 默认 tier：L0→F0 / L1|L2→F1
+#                                                        # 兼容映射：旧 target（blanket-yes/self-autobatch/chore-monitor/manager）仍接受 + 旧 L1/L2/L3 trust 自动转 L0/L1/L2
+#   sentinel unregister <name>                           # 反向剥 suffix → daemon 下次 discover 不到自动停监督
+#   sentinel set-trust <name> <L0|L1|L2>                 # 改 -L<n> 部分（rename-session/rename-window）
+#   sentinel set-freq <name> <F<n>|sec>                  # 改 -F<n> 部分；sec 自动反查 tier
+#   sentinel trust-level <name>                          # 查 name 的 trust（无后缀返 L2 默认 + exit 0）
+#   sentinel list                                        # 列 discover_workers 输出
 #
-#   sentinel log [N]                                         # tail -N /tmp/sentinel-daemon.log（默认 20）
-#   sentinel events                                          # 列出最近 handled 撞框（events.json）
+#   sentinel log [N]                                     # tail -N $XHM_VAR/sentinel/daemon.log（默认 20）
+#   sentinel events                                      # 列出最近 handled 撞框（events.json）
 #
 # Exit codes:
 #   0  成功
 #   1  参数错 / 命令未知
 #   2  daemon 状态异常（start 失败 / stop 时不在跑）
-#   3  watchlist 操作失败
+#   3  rename 失败 / 找不到 tmux 名
 
 set -uo pipefail
 
-WATCHLIST=/var/run/sentinel-watchlist.json
-EVENTS=/tmp/sentinel-events.json
-LOG=/tmp/sentinel-daemon.log
+
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+mkdir -p "$XHM_VAR/sentinel" "$XHM_VAR/tmp" 2>/dev/null
+EVENTS=$XHM_VAR/sentinel/events.json
+LOG=$XHM_VAR/sentinel/daemon.log
 PIDFILE=/var/run/sentinel-daemon.pid
 DAEMON=${PROJECT_ROOT}/scripts/sentinel-daemon
 KEEPER=${PROJECT_ROOT}/scripts/sentinel-daemon-keeper
 KEEPER_PIDFILE=/var/run/sentinel-keeper.pid
 STOP_FLAG=/var/run/sentinel.stop
 
+# ── tier 表（跟 daemon 内常量对齐；任一处改动两处都改）────
+declare -A TIER_FREQ=( [F0]=5 [F1]=8 [F2]=30 [F3]=600 [F4]=3600 )
+
 # ── 工具依赖检查 ────────────────────────
-for tool in jq flock tmux; do
+for tool in jq tmux; do
   if ! command -v $tool >/dev/null 2>&1; then
     echo "❌ 缺工具: $tool" >&2
     exit 1
@@ -70,15 +83,90 @@ pid_uptime() {
   ps -o etime= -p "$pid" 2>/dev/null | xargs
 }
 
-# ── helper：初始化 watchlist（首次 / 损坏时重建）──
-init_watchlist() {
-  mkdir -p /var/run
-  # 非空 + 合法 JSON 才跳过；否则重建
-  if [[ ! -s "$WATCHLIST" ]] || ! jq empty "$WATCHLIST" 2>/dev/null; then
-    cat > "$WATCHLIST" <<'EOF'
-{"version": 1, "polling_tick_ms": 1000, "entries": []}
-EOF
+# ── helper：parse 后缀拿 base + trust + tier letter ──
+parse_suffix() {
+  local name="$1"
+  if [[ "$name" =~ ^(.+)-L([012])-F([0-4])$ ]]; then
+    local base="${BASH_REMATCH[1]}"
+    local trust="L${BASH_REMATCH[2]}"
+    local tier="F${BASH_REMATCH[3]}"
+    echo "${base}|${trust}|${tier}"
+    return 0
   fi
+  return 1
+}
+
+# ── helper：找 name 在哪（独立 session / ${SERVICE_SESSION} window / 不存在）──
+locate_tmux_name() {
+  local name="$1"
+  if tmux has-session -t ${SERVICE_SESSION} 2>/dev/null \
+     && tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$name"; then
+    echo "window $name"
+    return 0
+  fi
+  if tmux has-session -t "$name" 2>/dev/null; then
+    echo "session $name"
+    return 0
+  fi
+  echo ""
+  return 1
+}
+
+# ── helper：rename tmux 名（自动判断 session vs window）──
+rename_tmux() {
+  local old="$1" new="$2"
+  local loc
+  loc=$(locate_tmux_name "$old")
+  if [[ -z "$loc" ]]; then
+    echo "❌ 找不到 tmux 名: $old（既不是独立 session 也不是 ${SERVICE_SESSION} window）" >&2
+    return 3
+  fi
+  case "$loc" in
+    "session "*)
+      tmux rename-session -t "$old" "$new" 2>&1 || return 3
+      ;;
+    "window "*)
+      tmux rename-window -t "${SERVICE_SESSION}:$old" "$new" 2>&1 || return 3
+      ;;
+  esac
+}
+
+# ── helper：sec 反查 tier letter（5→F0 / 8→F1 / 30→F2 / 600→F3 / 3600→F4）──
+sec_to_tier() {
+  local sec="$1"
+  local t
+  for t in F0 F1 F2 F3 F4; do
+    if (( TIER_FREQ[$t] == sec )); then
+      echo "$t"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# ── helper：找 name 的实际带 suffix 形式（用于 set-trust/set-freq/unregister） ──
+# 入参：base（可能带 suffix 也可能不带）
+# 出参（echo）：当前在 tmux 端的完整名（带或不带 suffix），空 = 找不到
+find_actual_name() {
+  local name="$1"
+  if [[ -n "$(locate_tmux_name "$name")" ]]; then
+    echo "$name"
+    return 0
+  fi
+  local m
+  m=$(tmux ls -F '#{session_name}' 2>/dev/null | grep -E "^${name}-L[012]-F[0-4]$" | head -1)
+  if [[ -n "$m" ]]; then
+    echo "$m"
+    return 0
+  fi
+  if tmux has-session -t ${SERVICE_SESSION} 2>/dev/null; then
+    m=$(tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -E "^${name}-L[012]-F[0-4]$" | head -1)
+    if [[ -n "$m" ]]; then
+      echo "$m"
+      return 0
+    fi
+  fi
+  return 1
 }
 
 # ── 子命令 ────────────────────────────
@@ -94,7 +182,6 @@ cmd_start() {
     return 0
   fi
 
-  # 旧架构遗留：daemon 在但 keeper 不在 → 先 kill 旧 daemon（防 keeper 起 daemon 时被 pidfile 拦）
   if daemon_alive; then
     local opid
     opid=$(cat "$PIDFILE")
@@ -105,9 +192,7 @@ cmd_start() {
     rm -f "$PIDFILE"
   fi
 
-  # 清 stale STOP_FLAG（防上次 stop 没清干净）
   rm -f "$STOP_FLAG"
-  init_watchlist
   nohup bash "$KEEPER" >> "$LOG" 2>&1 &
   local kpid=$!
   disown 2>/dev/null || true
@@ -128,34 +213,27 @@ cmd_start() {
 }
 
 cmd_stop() {
-  local any=0
   if ! keeper_alive && ! daemon_alive; then
     echo "ℹ️ keeper / daemon 都没在跑"
     rm -f "$STOP_FLAG"
     return 0
   fi
 
-  # 1. 写 STOP_FLAG（防 keeper 在 daemon 退出后立刻 respawn）
   touch "$STOP_FLAG"
   echo "✅ STOP_FLAG 已写"
 
-  # 2. SIGTERM keeper（先 keeper，触发 keeper trap 也会 kill daemon）
   if keeper_alive; then
     local kpid
     kpid=$(cat "$KEEPER_PIDFILE")
     kill -TERM "$kpid" 2>/dev/null && echo "✅ SIGTERM keeper pid=$kpid"
-    any=1
   fi
 
-  # 3. SIGTERM daemon（兜底 — keeper 没接住时直杀 daemon）
   if daemon_alive; then
     local dpid
     dpid=$(cat "$PIDFILE")
     kill -TERM "$dpid" 2>/dev/null && echo "✅ SIGTERM daemon pid=$dpid"
-    any=1
   fi
 
-  # 4. 等 5s 验证退
   sleep 5
 
   if keeper_alive; then
@@ -173,7 +251,6 @@ cmd_stop() {
     rm -f "$PIDFILE"
   fi
 
-  # 5. 清 STOP_FLAG（keeper trap 通常已清，但兜底 idempotent）
   rm -f "$STOP_FLAG"
   echo "✅ 全部已停 + STOP_FLAG 已清"
 }
@@ -203,56 +280,98 @@ cmd_status() {
     echo "⚠️ STOP_FLAG 存在（stop 进行中或未清干净）"
   fi
   echo ""
-  echo "=== watchlist entries ==="
-  if [[ -f "$WATCHLIST" ]]; then
-    jq -r '.entries[] | "\(.session) → \(.supervisor_target) (freq=\(.scan_freq_sec)s throttle=\(.throttle_sec)s registered=\(.registered_at))"' "$WATCHLIST" 2>/dev/null
-    echo "  共 $(jq '.entries | length' "$WATCHLIST") 条"
-  else
-    echo "  (watchlist 不存在)"
-  fi
+  echo "=== watched workers (discover_workers) ==="
+  cmd_list
   echo ""
   echo "=== log 末 5 行 ==="
   tail -5 "$LOG" 2>/dev/null || echo "  (log 不存在)"
 }
 
 cmd_register() {
-  local session="${1:?用法: sentinel register <session> <target> [interval] [throttle]}"
-  local target="${2:?用法: sentinel register <session> <target> [interval] [throttle]}"
-  local interval="${3:-8}"
-  local throttle="${4:-60}"
+  local name="${1:?用法: sentinel register <name> <L0|L1|L2> [F<n>]}"
+  local arg2="${2:?用法: sentinel register <name> <L0|L1|L2> [F<n>]}"
+  local tier_arg="${3:-}"
+  local arg5="${5:-}"
 
-  case "$target" in
-    chore-monitor|self-autobatch|manager) ;;
+  name="${name%%:*}"
+
+  local trust deprecated_msg=""
+  case "$arg2" in
+    L0|L1|L2) trust="$arg2" ;;
+    L3)
+      trust="L2"; deprecated_msg="ℹ️ 旧 trust 'L3' 已映射 L2（L0-L2 对齐 F0-F4 起点）"
+      ;;
+    blanket-yes)
+      trust="L0"; deprecated_msg="ℹ️ 'blanket-yes' 已映射 L0（trust L0-L2 + tier suffix）"
+      ;;
+    self-autobatch)
+      trust="L1"; deprecated_msg="ℹ️ 'self-autobatch' 已映射 L1（撞框走 chore-monitor 全 AUTO）"
+      ;;
+    chore-monitor)
+      trust="L2"; deprecated_msg="ℹ️ 'chore-monitor' 已映射 L2（撞框走 chore-monitor med LLM / high PUSH-BUTLER）"
+      ;;
+    manager)
+      trust="L2"; deprecated_msg="⚠️ 'manager' target 已废弃 → 转 L2"
+      ;;
     *)
-      echo "❌ 未知 target: $target（必须 chore-monitor / self-autobatch / manager）" >&2
+      echo "❌ 未知参数: $arg2（必须 L0 / L1 / L2，或旧 target 名做兼容映射）" >&2
       exit 1
       ;;
   esac
 
-  init_watchlist
-  local now
-  now=$(date '+%Y-%m-%d %H:%M')
+  case "$arg5" in
+    L0|L1|L2) trust="$arg5" ;;
+    L3) trust="L2" ;;
+  esac
 
-  # flock + jq atomic update
-  (
-    flock -x 200
-    local tmp
-    tmp=$(mktemp /tmp/sentinel-watchlist-XXXXXX.json)
-    jq --arg s "$session" --arg t "$target" --argjson f "$interval" --argjson th "$throttle" --arg now "$now" '
-      .entries |= (map(select(.session != $s))) |
-      .entries += [{
-        session: $s,
-        supervisor_target: $t,
-        scan_freq_sec: $f,
-        throttle_sec: $th,
-        registered_at: $now
-      }]
-    ' "$WATCHLIST" > "$tmp" && mv "$tmp" "$WATCHLIST"
-  ) 200>"$WATCHLIST.lock"
+  local tier
+  case "$tier_arg" in
+    F0|F1|F2|F3|F4) tier="$tier_arg" ;;
+    "")
+      case "$trust" in
+        L0) tier=F0 ;;
+        *)  tier=F1 ;;
+      esac
+      ;;
+    *)
+      if [[ "$tier_arg" =~ ^[0-9]+$ ]]; then
+        if ! tier=$(sec_to_tier "$tier_arg"); then
+          echo "⚠️ freq sec=$tier_arg 不在 tier 表，默认 F1（请用 F0-F4）" >&2
+          tier=F1
+        fi
+      else
+        echo "❌ 未知 tier: $tier_arg（必须 F0-F4 或数字 sec）" >&2
+        exit 1
+      fi
+      ;;
+  esac
 
-  echo "✅ registered $session → $target (freq=${interval}s throttle=${throttle}s)"
+  # 入参带 suffix → 剥拿 base
+  local parsed
+  if parsed=$(parse_suffix "$name"); then
+    name="${parsed%%|*}"
+  fi
+  # 找当前 tmux 端的实际名
+  local current_actual_name
+  if ! current_actual_name=$(find_actual_name "$name"); then
+    echo "❌ tmux 端找不到 $name（既不是独立 session 也不是 ${SERVICE_SESSION} window）" >&2
+    exit 3
+  fi
 
-  # keeper 没跑 → 自动 start（含 daemon spawn）
+  local new_name="${name}-${trust}-${tier}"
+  if [[ "$current_actual_name" == "$new_name" ]]; then
+    echo "ℹ️ $current_actual_name 已是目标名，无需 rename"
+  else
+    if ! rename_tmux "$current_actual_name" "$new_name"; then
+      echo "❌ rename 失败: $current_actual_name → $new_name" >&2
+      exit 3
+    fi
+    echo "✅ rename $current_actual_name → $new_name"
+  fi
+
+  [[ -n "$deprecated_msg" ]] && echo "$deprecated_msg"
+  echo "✅ registered $new_name → trust=$trust tier=$tier (freq=${TIER_FREQ[$tier]}s, daemon ≤5s 自动 discover)"
+
   if ! keeper_alive; then
     echo "ℹ️ keeper 没在跑，自动 start..."
     cmd_start
@@ -260,58 +379,175 @@ cmd_register() {
 }
 
 cmd_unregister() {
-  local session="${1:?用法: sentinel unregister <session>}"
-  init_watchlist
+  local name="${1:?用法: sentinel unregister <name>}"
+  name="${name%%:*}"
 
-  (
-    flock -x 200
-    local tmp
-    tmp=$(mktemp /tmp/sentinel-watchlist-XXXXXX.json)
-    jq --arg s "$session" '.entries |= map(select(.session != $s))' "$WATCHLIST" > "$tmp" && mv "$tmp" "$WATCHLIST"
-  ) 200>"$WATCHLIST.lock"
-
-  echo "✅ unregistered $session（daemon 下次重读 watchlist 5s 内生效）"
-}
-
-cmd_set_freq() {
-  local session="${1:?用法: sentinel set-freq <session> <new-freq-sec>}"
-  local new_freq="${2:?用法: sentinel set-freq <session> <new-freq-sec>}"
-
-  # 参数 validation：freq 必须正整数 1-3600
-  if ! [[ "$new_freq" =~ ^[0-9]+$ ]] || (( new_freq < 1 || new_freq > 3600 )); then
-    echo "❌ freq 必须正整数 1-3600（输入 $new_freq）" >&2
-    exit 1
-  fi
-
-  init_watchlist
-
-  # 检测 entry 存在
-  local exists
-  exists=$(jq --arg s "$session" '.entries | map(select(.session == $s)) | length' "$WATCHLIST" 2>/dev/null)
-  if [[ "$exists" != "1" ]]; then
-    echo "❌ $session 不在 watchlist（用 sentinel list 看现有 entries）" >&2
+  local current_actual_name
+  if ! current_actual_name=$(find_actual_name "$name"); then
+    echo "❌ 找不到 $name（既不在 tmux 也无 suffix 变体）" >&2
     exit 3
   fi
 
-  # flock + jq atomic update
-  (
-    flock -x 200
-    local tmp
-    tmp=$(mktemp /tmp/sentinel-watchlist-XXXXXX.json)
-    jq --arg s "$session" --argjson f "$new_freq" '
-      .entries |= map(if .session == $s then .scan_freq_sec = $f else . end)
-    ' "$WATCHLIST" > "$tmp" && mv "$tmp" "$WATCHLIST"
-  ) 200>"$WATCHLIST.lock"
+  local parsed
+  if ! parsed=$(parse_suffix "$current_actual_name"); then
+    echo "ℹ️ $current_actual_name 没 suffix（未被监督），无需 unregister"
+    return 0
+  fi
+  local base="${parsed%%|*}"
 
-  echo "✅ set-freq $session → ${new_freq}s（daemon 下次重读 watchlist 5s 内生效）"
+  if ! rename_tmux "$current_actual_name" "$base"; then
+    echo "❌ rename 失败: $current_actual_name → $base" >&2
+    exit 3
+  fi
+  echo "✅ unregister $current_actual_name → $base（daemon ≤5s 自动停监督）"
+}
+
+cmd_set_freq() {
+  local name="${1:?用法: sentinel set-freq <name> <F<n>|sec>}"
+  local freq_arg="${2:?用法: sentinel set-freq <name> <F<n>|sec>}"
+  name="${name%%:*}"
+
+  local new_tier
+  case "$freq_arg" in
+    F0|F1|F2|F3|F4) new_tier="$freq_arg" ;;
+    *)
+      if [[ "$freq_arg" =~ ^[0-9]+$ ]]; then
+        if ! new_tier=$(sec_to_tier "$freq_arg"); then
+          echo "❌ freq sec=$freq_arg 不在 tier 表（合法 sec: 5/8/30/600/3600）" >&2
+          exit 1
+        fi
+      else
+        echo "❌ 未知 freq: $freq_arg（必须 F0-F4 或数字 sec）" >&2
+        exit 1
+      fi
+      ;;
+  esac
+
+  local current_actual_name
+  if ! current_actual_name=$(find_actual_name "$name"); then
+    echo "❌ 找不到 $name（先 sentinel register）" >&2
+    exit 3
+  fi
+
+  local parsed
+  if ! parsed=$(parse_suffix "$current_actual_name"); then
+    echo "❌ $current_actual_name 没 suffix（先 sentinel register）" >&2
+    exit 3
+  fi
+  local base="${parsed%%|*}"
+  local trust=$(echo "$parsed" | awk -F'|' '{print $2}')
+  local cur_tier=$(echo "$parsed" | awk -F'|' '{print $3}')
+
+  if [[ "$cur_tier" == "$new_tier" ]]; then
+    echo "ℹ️ $current_actual_name 已是 tier=$new_tier，无需 rename"
+    return 0
+  fi
+
+  local new_name="${base}-${trust}-${new_tier}"
+  if ! rename_tmux "$current_actual_name" "$new_name"; then
+    echo "❌ rename 失败: $current_actual_name → $new_name" >&2
+    exit 3
+  fi
+  echo "✅ set-freq $current_actual_name → $new_name (freq=${TIER_FREQ[$new_tier]}s, daemon ≤5s 生效)"
+}
+
+cmd_set_trust() {
+  local name="${1:?用法: sentinel set-trust <name> <L0|L1|L2>}"
+  local new_trust="${2:?用法: sentinel set-trust <name> <L0|L1|L2>}"
+  name="${name%%:*}"
+
+  case "$new_trust" in
+    L0|L1|L2) ;;
+    L3) new_trust="L2" ;;
+    *)
+      echo "❌ 未知 trust: $new_trust（必须 L0 / L1 / L2）" >&2
+      exit 1
+      ;;
+  esac
+
+  local current_actual_name
+  if ! current_actual_name=$(find_actual_name "$name"); then
+    echo "❌ 找不到 $name（先 sentinel register）" >&2
+    exit 3
+  fi
+
+  local parsed
+  if ! parsed=$(parse_suffix "$current_actual_name"); then
+    echo "❌ $current_actual_name 没 suffix（先 sentinel register）" >&2
+    exit 3
+  fi
+  local base="${parsed%%|*}"
+  local cur_trust=$(echo "$parsed" | awk -F'|' '{print $2}')
+  local tier=$(echo "$parsed" | awk -F'|' '{print $3}')
+
+  if [[ "$cur_trust" == "$new_trust" ]]; then
+    echo "ℹ️ $current_actual_name 已是 trust=$new_trust，无需 rename"
+    return 0
+  fi
+
+  local new_name="${base}-${new_trust}-${tier}"
+  if ! rename_tmux "$current_actual_name" "$new_name"; then
+    echo "❌ rename 失败: $current_actual_name → $new_name" >&2
+    exit 3
+  fi
+  echo "✅ set-trust $current_actual_name → $new_name (daemon ≤5s 生效)"
+}
+
+cmd_trust_level() {
+  local name="${1:?用法: sentinel trust-level <name>}"
+  name="${name%%:*}"
+
+  local parsed
+  if parsed=$(parse_suffix "$name"); then
+    echo "$parsed" | awk -F'|' '{print $2}'
+    return 0
+  fi
+  local actual
+  if actual=$(find_actual_name "$name") && parsed=$(parse_suffix "$actual"); then
+    echo "$parsed" | awk -F'|' '{print $2}'
+    return 0
+  fi
+  # 兜底默认 L2
+  echo "L2"
+}
+
+# discover_workers — 跟 daemon 内同名函数对齐（CLI list 用）
+discover_workers() {
+  local s
+  while IFS= read -r s; do
+    [[ -z "$s" ]] && continue
+    [[ "$s" == "${SERVICE_SESSION}" ]] && continue
+    if [[ "$s" =~ ^.+-L[012]-F[0-4]$ ]]; then
+      echo "${s}:0"
+    fi
+  done < <(tmux ls -F '#{session_name}' 2>/dev/null)
+
+  if tmux has-session -t ${SERVICE_SESSION} 2>/dev/null; then
+    local w
+    while IFS= read -r w; do
+      [[ -z "$w" ]] && continue
+      [[ "$w" =~ ^.+-L[012]-F[0-4]$ ]] && echo "$w"
+    done < <(tmux list-windows -t ${SERVICE_SESSION} -F '#{window_name}' 2>/dev/null)
+  fi
 }
 
 cmd_list() {
-  init_watchlist
-  jq -r '.entries[] | "\(.session) | \(.supervisor_target) | freq=\(.scan_freq_sec)s | throttle=\(.throttle_sec)s | registered=\(.registered_at)"' "$WATCHLIST" 2>/dev/null
-  local n
-  n=$(jq '.entries | length' "$WATCHLIST" 2>/dev/null || echo 0)
-  echo "共 $n 条 entries"
+  local key parsed trust tier freq target base_name n=0
+  while IFS= read -r key; do
+    [[ -z "$key" ]] && continue
+    base_name="${key%%:*}"
+    parsed=$(parse_suffix "$base_name") || continue
+    trust=$(echo "$parsed" | awk -F'|' '{print $2}')
+    tier=$(echo "$parsed" | awk -F'|' '{print $3}')
+    freq="${TIER_FREQ[$tier]}"
+    case "$trust" in
+      L0) target="blanket-yes" ;;
+      *)  target="chore-monitor" ;;
+    esac
+    printf '%s | %s | freq=%ss (%s) | trust=%s\n' "$key" "$target" "$freq" "$tier" "$trust"
+    n=$((n + 1))
+  done < <(discover_workers)
+  echo "共 $n 条 entries（source: tmux name suffix）"
 }
 
 cmd_log() {
@@ -340,15 +576,17 @@ case "$cmd" in
   stop)       cmd_stop ;;
   restart)    cmd_restart ;;
   status)     cmd_status ;;
-  register)   cmd_register "$@" ;;
-  unregister) cmd_unregister "$@" ;;
-  set-freq)   cmd_set_freq "$@" ;;
-  list)       cmd_list ;;
-  log)        cmd_log "$@" ;;
-  events)     cmd_events ;;
+  register)    cmd_register "$@" ;;
+  unregister)  cmd_unregister "$@" ;;
+  set-freq)    cmd_set_freq "$@" ;;
+  set-trust)   cmd_set_trust "$@" ;;
+  trust-level) cmd_trust_level "$@" ;;
+  list)        cmd_list ;;
+  log)         cmd_log "$@" ;;
+  events)      cmd_events ;;
   *)
     echo "未知子命令: $cmd" >&2
-    echo "用法: sentinel {start|stop|restart|status|register|unregister|set-freq|list|log|events}" >&2
+    echo "用法: sentinel {start|stop|restart|status|register|unregister|set-freq|set-trust|trust-level|list|log|events}" >&2
     exit 1
     ;;
 esac

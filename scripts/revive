@@ -1,21 +1,29 @@
 #!/bin/bash
 # revive — 一键救活 cc worker（cc --resume 流程封装）
 #
+# 手动救活每次是 3 行 tmux + cd + cc --resume，几次输错 UUID / 忘 cd。封装成脚本省事。
+#
 # 用法：
-#   revive <session-name>
+#   revive <session-name>                          # 反查 jsonl，老姿势
+#   revive --as <new-name> <uuid-or-prefix>        # 显式给 uuid，老 jsonl 挂新名字 session
+#   revive --no-rename ...                         # 跳过自动追加 -L2-F1 后缀
 # 例：
-#   revive damodel-recon
+#   revive login-refactor
+#   revive --as some-recheck2 78b9bb4a             # 原 session 名被新会话占了用新名字续起
 #
 # 内部步骤：
 #   1. session 已存在防呆（让用户先 attach 看活着不）
-#   2. 找 jsonl UUID（两条路线）：
+#   2. 找 jsonl UUID
+#      老姿势 两条路线：
 #      A. grep session_board.md 找该 row 的 jsonl=<前 8 位>，ls 完整 UUID
 #      B. A 失败兜底：grep 所有 jsonl 内容找 "Session renamed to: <name>"
+#      --as 模式：显式给 uuid，8 位 prefix → ls 找全 UUID；36 位 → 直接用
 #   3. tmux new-session -d -s <name> -c ${PROJECT_ROOT}
 #   4. send-keys "${CLI_CMD} --resume <uuid>" Enter
-#   5. until-loop 120s 等 cc UI 出来（cc --resume 大 jsonl 通常 30-90s，原 sleep 8 会误报失败）
-#   6. 自动 sentinel register（如有 sentinel daemon；治每次 revive 后还得手动 register）
-#   7. 检测 board 状态 + 自动搬板 / 提示管家可手动 board_register
+#   5. until-loop 等 cc UI ready
+#   6. sentinel 接管：缺 `-L<n>-F<n>` 后缀 → 默认 auto-rename 加 `-L2-F1`（--no-rename opt-out）
+#   7. board 状态检测 / 自动搬板 / 提示管家
+#       --as 模式：board 上找不到新名字 → 自动 board_register（task = "revive 自 <uuid 前 8 位>"）
 #
 # Exit codes:
 #   0  成功
@@ -25,7 +33,33 @@
 
 set -euo pipefail
 
-SESSION="${1:?用法: revive <session-name>}"
+NEW_NAME_MODE=0
+RESUME_HINT=""
+AUTO_RENAME=1   # 默认起完 cc 自动追加 -L2-F1 后缀让 daemon 接管；--no-rename 跳过
+
+# parse --no-rename flag（任意位置）
+args=()
+for arg in "$@"; do
+  if [[ "$arg" == "--no-rename" ]]; then
+    AUTO_RENAME=0
+  else
+    args+=("$arg")
+  fi
+done
+set -- "${args[@]}"
+
+if [[ "${1:-}" == "--as" ]]; then
+  NEW_NAME_MODE=1
+  SESSION="${2:-}"
+  RESUME_HINT="${3:-}"
+  if [[ -z "$SESSION" || -z "$RESUME_HINT" ]]; then
+    echo "❌ --as 模式: revive --as <new-session-name> <jsonl-uuid-or-prefix>" >&2
+    exit 1
+  fi
+else
+  SESSION="${1:?用法: revive [--no-rename] <session-name> 或 revive [--no-rename] --as <new-name> <uuid-or-prefix>}"
+fi
+
 BOARD="${PROJECT_ROOT}/docs/ai-workflow/session_board.md"
 JSONL_DIR="${JSONL_DIR}"
 
@@ -39,69 +73,104 @@ EOF
   exit 2
 fi
 
-# Step 2 路线 A: session_board.md 找 jsonl=<前 8 位>
-# || true 兜底：grep 无匹配返 1 + pipefail 会让脚本提前 exit
-prefix=$(grep -F "\`$SESSION\`" "$BOARD" 2>/dev/null | grep -oE 'jsonl=[0-9a-f]{8}' | head -1 | cut -d= -f2 || true)
-
 uuid=""
-if [[ -n "$prefix" ]]; then
-  # ls -t 按 mtime 排序最新在前；多匹配选最新 + warn
-  matches=$(ls -t "$JSONL_DIR"/"$prefix"*.jsonl 2>/dev/null)
-  match_count=$(echo "$matches" | grep -c . || true)
-  if [[ "$match_count" -gt 1 ]]; then
-    echo "⚠️  jsonl 前 8 位 $prefix 多个匹配 ($match_count 个)，选 mtime 最新" >&2
-  fi
-  first=$(echo "$matches" | head -1)
-  if [[ -n "$first" ]]; then
-    name=${first##*/}
-    uuid=${name%.jsonl}
-  fi
-fi
 
-# Step 2 路线 B 兜底: grep jsonl 内容找真 rename 事件
-# 真 rename event 在 jsonl 里被 cc 包成完整 XML 标签:
-#   "<local-command-stdout>Session renamed to: <name></local-command-stdout>"
-# 用完整标签 fixed-string 匹配，避免讨论文本（如 worker 自己 jsonl
-# 里讨论 "Session renamed to: nonexistent-session-xxx" 之类）误命中
-if [[ -z "$uuid" ]]; then
-  echo "ℹ️  session_board 没找到 $SESSION 的 jsonl 前 8 位，路线 B grep jsonl 真 rename 事件..." >&2
-  matches=$(grep -lF "<local-command-stdout>Session renamed to: $SESSION</local-command-stdout>" "$JSONL_DIR"/*.jsonl 2>/dev/null || true)
-  if [[ -n "$matches" ]]; then
-    # 多匹配选 mtime 最新
-    sorted=$(echo "$matches" | xargs ls -t 2>/dev/null)
-    match_count=$(echo "$sorted" | grep -c . || true)
-    if [[ "$match_count" -gt 1 ]]; then
-      echo "⚠️  jsonl 内容多个匹配 ($match_count 个)，选 mtime 最新" >&2
+if [[ "$NEW_NAME_MODE" == "1" ]]; then
+  # --as 模式：显式给 uuid，可能是 8 位 prefix 或 36 位完整 UUID
+  if [[ "$RESUME_HINT" =~ ^[0-9a-f]{36}$ ]]; then
+    # 完整 UUID 直接用，但验文件存在
+    if [[ -f "$JSONL_DIR/$RESUME_HINT.jsonl" ]]; then
+      uuid="$RESUME_HINT"
+    else
+      echo "❌ --as 模式: $JSONL_DIR/$RESUME_HINT.jsonl 不存在" >&2
+      exit 3
     fi
-    first=$(echo "$sorted" | head -1)
-    name=${first##*/}
-    uuid=${name%.jsonl}
+  elif [[ "$RESUME_HINT" =~ ^[0-9a-f]{8}$ ]]; then
+    # 8 位 prefix → ls 找全 UUID
+    matches=$(ls -t "$JSONL_DIR"/"$RESUME_HINT"*.jsonl 2>/dev/null)
+    match_count=$(echo "$matches" | grep -c . || true)
+    if [[ "$match_count" -gt 1 ]]; then
+      echo "⚠️  jsonl 前 8 位 $RESUME_HINT 多个匹配 ($match_count 个)，选 mtime 最新" >&2
+    fi
+    first=$(echo "$matches" | head -1)
+    if [[ -n "$first" ]]; then
+      name=${first##*/}
+      uuid=${name%.jsonl}
+    else
+      echo "❌ --as 模式: jsonl 前 8 位 $RESUME_HINT 找不到对应文件" >&2
+      exit 3
+    fi
+  else
+    echo "❌ --as 模式: <uuid-or-prefix> 必须是 8 位前缀或 36 位完整 UUID（收到 $RESUME_HINT）" >&2
+    exit 1
   fi
-fi
+else
+  # 老姿势 路线 A: session_board.md 找 jsonl=<前 8 位>
+  # || true 兜底：grep 无匹配返 1 + pipefail 会让脚本提前 exit
+  prefix=$(grep -F "\`$SESSION\`" "$BOARD" 2>/dev/null | grep -oE 'jsonl=[0-9a-f]{8}' | head -1 | cut -d= -f2 || true)
 
-if [[ -z "$uuid" ]]; then
-  cat >&2 <<EOF
+  if [[ -n "$prefix" ]]; then
+    # ls -t 按 mtime 排序最新在前；多匹配选最新 + warn
+    matches=$(ls -t "$JSONL_DIR"/"$prefix"*.jsonl 2>/dev/null)
+    match_count=$(echo "$matches" | grep -c . || true)
+    if [[ "$match_count" -gt 1 ]]; then
+      echo "⚠️  jsonl 前 8 位 $prefix 多个匹配 ($match_count 个)，选 mtime 最新" >&2
+    fi
+    first=$(echo "$matches" | head -1)
+    if [[ -n "$first" ]]; then
+      name=${first##*/}
+      uuid=${name%.jsonl}
+    fi
+  fi
+
+  # 老姿势 路线 B 兜底: grep jsonl 内容找真 rename 事件
+  # 真 rename event 在 jsonl 里被 cc 包成完整 XML 标签:
+  #   "<local-command-stdout>Session renamed to: <name></local-command-stdout>"
+  # 用完整标签 fixed-string 匹配，避免讨论文本（如 worker 自己 jsonl
+  # 里讨论 "Session renamed to: nonexistent-session-xxx" 之类）误命中
+  if [[ -z "$uuid" ]]; then
+    echo "ℹ️  session_board 没找到 $SESSION 的 jsonl 前 8 位，路线 B grep jsonl 真 rename 事件..." >&2
+    matches=$(grep -lF "<local-command-stdout>Session renamed to: $SESSION</local-command-stdout>" "$JSONL_DIR"/*.jsonl 2>/dev/null || true)
+    if [[ -n "$matches" ]]; then
+      # 多匹配选 mtime 最新
+      sorted=$(echo "$matches" | xargs ls -t 2>/dev/null)
+      match_count=$(echo "$sorted" | grep -c . || true)
+      if [[ "$match_count" -gt 1 ]]; then
+        echo "⚠️  jsonl 内容多个匹配 ($match_count 个)，选 mtime 最新" >&2
+      fi
+      first=$(echo "$sorted" | head -1)
+      name=${first##*/}
+      uuid=${name%.jsonl}
+    fi
+  fi
+
+  if [[ -z "$uuid" ]]; then
+    cat >&2 <<EOF
 ❌ 找不到 $SESSION 的 jsonl UUID
    session_board.md 也没该 row 的 jsonl=<前 8 位>；jsonl 文件内容也搜不到
    手动找：grep -l 'Session renamed to: $SESSION' $JSONL_DIR/*.jsonl
    或按 mtime 倒序看最近 jsonl：ls -lt $JSONL_DIR/*.jsonl | head -10
 EOF
-  exit 3
+    exit 3
+  fi
 fi
 
 echo "🔍 找到 UUID: $uuid"
 
 # Step 3-4: 起 tmux + cc --resume
-tmux new-session -d -s "$SESSION" -c ${PROJECT_ROOT}
+# -x 200 -y 40：同 tspawn，避免 detached pane 掉进 24 行 default-size 致 cc 超高框顶裁、
+#   daemon 截不到选项行（卡框盲区）。详 tspawn 同段注释。
+tmux new-session -d -s "$SESSION" -x 200 -y 40 -c ${PROJECT_ROOT}
 tmux send-keys -t "$SESSION" "${CLI_CMD} --resume $uuid" Enter
 
-# Step 5: until-loop 等 cc UI 出来（cc --resume 大 jsonl 通常 30-90s，原 sleep 8 误报失败）
-# Pattern: cc 首屏出 `❯ Try`/`❯ Edit`/`❯ how does`/`❯ write a test` 引导文案
-# 40 × 3s = 120s 最长等，命中关键字立刻 break；超时真失败 → exit 2
+# Step 5: until-loop 等 cc UI 出来（cc --resume 大 jsonl 需 60-90s，原 8s 死等会误报失败）
+# 用单字符 `❯` literal（跟 tspawn 一致），fresh 首屏 + resume 恢复态都能命中
+# （cc --resume 恢复旧对话**不**出引导，只出底部输入框 `❯` 提示符）
+# 40 × 3s = 120s 最长等，命中立刻 break；超时真失败 → exit 2
 echo "⏳ 等 cc UI ready（${CLI_CMD} --resume 大 jsonl 通常需 30-90s）..."
 UI_READY=0
 for i in $(seq 1 40); do
-  if tmux capture-pane -t "$SESSION:0" -p 2>/dev/null | grep -qE '❯ Try|❯ Edit|❯ how does|❯ write a test'; then
+  if tmux capture-pane -t "$SESSION:0" -p 2>/dev/null | grep -qF '❯'; then
     echo "✅ cc UI ready after $((i * 3))s"
     UI_READY=1
     break
@@ -126,14 +195,30 @@ cat <<EOF
    看到老对话上下文 → 成功；看到 "Welcome to Claude Code" → resume 失败 fresh ${CLI_CMD} 起了
 EOF
 
-# Step 6: 自动 sentinel register（如装了 sentinel daemon）
-# 治每次 revive 后管家还得手动 sentinel register
+# Step 6: sentinel 自动接管（tmux 名作真相后，名带 `-L<n>-F<n>` 后缀 daemon 自动拾取）
+# 默认自动 rename 加后缀（--no-rename 跳过）治 revive 出的老 session 名 daemon 盲区
 echo ""
-echo "🔧 自动 sentinel register（chore-monitor 路由 8s/60s）..."
-if command -v sentinel >/dev/null 2>&1; then
-  sentinel register "$SESSION:0" chore-monitor 8 60 2>&1 | tail -3
+if [[ "$SESSION" =~ -L[012]-F[0-4]$ ]]; then
+  echo "✅ sentinel watch（tmux 名 $SESSION 含 trust+tier 后缀，daemon 下 tick 自动拾取）"
+elif [[ "$AUTO_RENAME" == "1" ]]; then
+  NEW_NAME="${SESSION}-L2-F1"
+  if tmux rename-session -t "$SESSION" "$NEW_NAME" 2>/dev/null; then
+    echo "✅ auto-rename: $SESSION → $NEW_NAME (默认 L2-F1 = 普通业务档，daemon 下 tick 接管)"
+    echo "   想跳过自动 rename：revive --no-rename ..."
+    SESSION="$NEW_NAME"
+  else
+    cat <<EOF
+⚠️ tmux rename-session 失败: $SESSION → $NEW_NAME
+   daemon 不会管这个 worker，手动：
+     tmux rename-session -t $SESSION ${SESSION}-L2-F1
+EOF
+  fi
 else
-  echo "ℹ️ sentinel 不在 PATH（未装监督 daemon 时跳过；要装见 scripts/sentinel）"
+  cat <<EOF
+ℹ️ --no-rename 模式：session 名 $SESSION 缺 \`-L<n>-F<n>\` 后缀，daemon 不会管
+   想让 daemon 接管，手动：
+     tmux rename-session -t $SESSION ${SESSION}-L2-F1
+EOF
 fi
 
 # Step 7: 检测 board 状态 + 自动搬板 / 提示管家
@@ -178,17 +263,28 @@ elif awk '/^## 历史活跃$/,/^---$/' "$BOARD" 2>/dev/null | grep -qE "^- 20[0-
   rm -f "$BOARD.tmp1"
 
   # commit（cd ${PROJECT_ROOT} 保 ${GIT_WRAPPER} 跑在 repo 根目录）
-  (cd ${PROJECT_ROOT} && ${GIT_WRAPPER} add docs/ai-workflow/session_board.md && \
-     ${GIT_WRAPPER} commit -m "chore(board): $SESSION revive 后自动搬板（历史 → 活跃）")
+  (cd ${PROJECT_ROOT} && ${GIT_WRAPPER} add-commit docs/ai-workflow/session_board.md \
+     -m "chore(board): $SESSION revive 后自动搬板（历史 → 活跃）")
 
   echo "  ✅ board 自动搬板完成"
 else
   JSONL_SHORT="${uuid:0:8}"
-  cat <<EOF
+  if [[ "$NEW_NAME_MODE" == "1" ]]; then
+    # --as 模式：板上肯定没新名字（新起的）→ 自动 register 一个占位
+    # task 描述用默认 "revive 自 <uuid 前 8 位>"，管家事后可 Edit 改成真任务
+    echo "  --as 模式：board 上没 $SESSION（新名字），自动 board_register 占位"
+    if command -v board_register >/dev/null 2>&1; then
+      board_register "$SESSION" "revive 自 $JSONL_SHORT（管家事后改任务描述）" "$JSONL_SHORT" 2>&1 | tail -3
+    else
+      echo "  ⚠️ board_register 不在 PATH，请手动调：board_register $SESSION \"<task>\" $JSONL_SHORT" >&2
+    fi
+  else
+    cat <<EOF
   ⚠️  board 上找不到 $SESSION（既不在活跃段也不在历史段）
      不自动 register（task 描述需要用户决定），可手动调：
      board_register $SESSION "<task description>" $JSONL_SHORT
 EOF
+  fi
 fi
 
 echo ""

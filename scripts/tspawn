@@ -5,18 +5,124 @@
 # 就绪（poll capture-pane 看到 ❯ prompt 出现），不死等。
 #
 # 用法：
-#   tspawn <session-name> <prompt-file>
+#   tspawn <session> <prompt-file>                       默认自动加 ${SESSION_PREFIX} 前缀 + 自动 board_register（task="待补 worker 摸排"）
+#   tspawn --task "<desc>" <session> <prompt-file>       带 task 描述 board_register（推荐，避免 worker 自己摸 task）
+#   tspawn --no-prefix <session> <prompt-file>           opt-out ${SESSION_PREFIX} 前缀
+#   tspawn --no-board <session> <prompt-file>            opt-out 自动 board_register（极少用）
+#   tspawn --supervisor <chore-monitor|blanket-yes|self-autobatch|manager> <session> <prompt-file>
+#                                                        sentinel 路由 target（默认 chore-monitor）
+#   tspawn --trust <L0|L1|L2> <session> <prompt-file>    显式 trust 等级（默认 auto：blanket-yes→L0 其它→L2）
+#   tspawn --scan-freq <sec> <session> <prompt-file>     sentinel 扫描频率（默认 8s）
+#   tspawn --throttle <sec> <session> <prompt-file>      撞同 hash 节流（默认 60s）
+#   tspawn --no-sentinel <session> <prompt-file>         opt-out 自动 sentinel register（极少用）
+#   tspawn --dry-run <session> <prompt-file>             只跑来源检验 + 打印计划，不真起 cc（测试用）
+#
+# 项目管家层级：加「派单来源检验」闸门——把"派单管家专属"红线从 SOP 措辞下沉到
+# 脚本层强制。判定调用者（tmux display-message session:window）：
+#   - 真管家（${BUTLER_SESSION}）→ 放行一切（行为零变化）
+#   - 项目管家 ${SESSION_PREFIX}<projectx>-PB-L<n>-F<n> → 只放行 ${SESSION_PREFIX}<projectx>-* 命名空间内目标，
+#     spawn 成功后自动 talk 真管家（生命周期开始点通知）
+#   - 空 caller（不在 tmux / 手动跑）→ 放行（fail-open）
+#   - 其它（普通 worker / service worker）→ 拒绝（exit 5）
+#   override：TSPAWN_FORCE=1 跳过检验（bootstrap PB / 应急；loud log）
+#
+# 自动加前缀：环境里可能有别人的 tmux session，新 worker 默认 prepend `${SESSION_PREFIX}`
+# 方便 peek 等工具按前缀过滤；传入名已经 `${SESSION_PREFIX}` 开头时不双 prefix。
+#
+# 自动 board_register（responsibility transfer）：worker 不必再做 Step 0.5（少一个
+# worker 必做的认知负担）。worker 仅在看到 board 已有自己那行 task 描述是"待补"时补详细描述。
+#
+# 自动 sentinel register（responsibility transfer）：治 dispatch SOP 经常漏的注册步。
+# 默认 target=chore-monitor / trust=auto / freq=8 / throttle=60，覆盖 95% 普通派单；
+# service worker 自身（chore-runner/chore-monitor）和挂机派单不走 tspawn。
 #
 # Exit codes:
 #   0  成功
 #   1  prompt 文件不存在
 #   2  session 重名
-#   3  cc 启动超时（15s 内没看到 ❯ prompt）
+#   3  cc 启动超时（60s 内没看到 ❯ prompt；cc 升级提示横幅拖慢首屏渲染，实测 ~20-25s 才就绪）
+#   5  派单来源检验未过（非管家/项目管家越权调用 tspawn）
 
 set -euo pipefail
 
-SESSION="${1:?用法: tspawn <session-name> <prompt-file>}"
-PROMPT="${2:?用法: tspawn <session-name> <prompt-file>}"
+NO_PREFIX=0
+NO_BOARD=0
+NO_SENTINEL=0
+DRY_RUN=0
+TASK=""
+SUPERVISOR="chore-monitor"
+TRUST=""        # 空 = 默认 L2（普通业务 worker）；--supervisor blanket-yes 兼容映射 L0
+SCAN_FREQ=8
+THROTTLE=60
+
+# F-tier 反查（秒数 → F<n>）；daemon TIER 表的反查版
+declare -A FREQ_TO_TIER=( [5]=F0 [8]=F1 [30]=F2 [600]=F3 [3600]=F4 )
+
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --no-prefix) NO_PREFIX=1; shift ;;
+    --no-board) NO_BOARD=1; shift ;;
+    --no-sentinel) NO_SENTINEL=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --task)
+      TASK="${2:?--task 后跟描述字符串}"; shift 2 ;;
+    --task=*)
+      TASK="${1#--task=}"; shift ;;
+    --supervisor)
+      SUPERVISOR="${2:?--supervisor 后跟 chore-monitor|blanket-yes|self-autobatch|manager}"; shift 2 ;;
+    --supervisor=*)
+      SUPERVISOR="${1#--supervisor=}"; shift ;;
+    --trust)
+      TRUST="${2:?--trust 后跟 L0|L1|L2}"; shift 2 ;;
+    --trust=*)
+      TRUST="${1#--trust=}"; shift ;;
+    --scan-freq)
+      SCAN_FREQ="${2:?--scan-freq 后跟秒数}"; shift 2 ;;
+    --scan-freq=*)
+      SCAN_FREQ="${1#--scan-freq=}"; shift ;;
+    --throttle)
+      THROTTLE="${2:?--throttle 后跟秒数}"; shift 2 ;;
+    --throttle=*)
+      THROTTLE="${1#--throttle=}"; shift ;;
+    *)
+      echo "❌ 未知 flag: $1" >&2; exit 1 ;;
+  esac
+done
+
+SESSION="${1:?用法: tspawn [flags] <session> <prompt-file>（flags: --no-prefix/--no-board/--no-sentinel/--task/--supervisor/--trust/--scan-freq/--throttle）}"
+PROMPT="${2:?用法: tspawn [flags] <session> <prompt-file>}"
+
+# 默认自动加 ${SESSION_PREFIX} 前缀（已 ${SESSION_PREFIX} 开头时跳过避免双 prefix）
+if (( NO_PREFIX == 0 )) && [[ "$SESSION" != ${SESSION_PREFIX}* ]]; then
+  echo "ℹ️ 自动加 ${SESSION_PREFIX} 前缀：$SESSION → ${SESSION_PREFIX}$SESSION"
+  SESSION="${SESSION_PREFIX}$SESSION"
+fi
+
+# 注入 `-L<n>-F<n>` 后缀（tmux 名作 watchlist 单一真相）
+# 优先级：SESSION 已带后缀 → 不动；否则按 TRUST + SCAN_FREQ 派生
+# 兼容映射：旧 --supervisor blanket-yes → L0；其它 → L2（覆盖空 TRUST 默认）
+# 旧 trust 字面量 L3 → L2
+if [[ ! "$SESSION" =~ -L[012]-F[0-4]$ ]]; then
+  resolved_trust="${TRUST:-}"
+  # 旧字面量自动转新（CLI / SOP 仍可能传 L3）
+  case "$resolved_trust" in
+    L3) resolved_trust="L2" ;;
+  esac
+  if [[ -z "$resolved_trust" ]]; then
+    case "$SUPERVISOR" in
+      blanket-yes)              resolved_trust="L0" ;;
+      self-autobatch)           resolved_trust="L1" ;;
+      chore-monitor|manager|*)  resolved_trust="L2" ;;
+    esac
+  fi
+  resolved_tier="${FREQ_TO_TIER[$SCAN_FREQ]:-}"
+  if [[ -z "$resolved_tier" ]]; then
+    echo "⚠️ scan-freq=${SCAN_FREQ}s 不在 F-tier 表 (5/8/30/600/3600)，回退 F1 (8s)" >&2
+    resolved_tier="F1"
+  fi
+  echo "ℹ️ 注入 watchlist 后缀：$SESSION → ${SESSION}-${resolved_trust}-${resolved_tier}"
+  SESSION="${SESSION}-${resolved_trust}-${resolved_tier}"
+fi
 
 # 校验 prompt 文件
 if [[ ! -f "$PROMPT" ]]; then
@@ -30,13 +136,101 @@ if tmux has-session -t "$SESSION" 2>/dev/null; then
   exit 2
 fi
 
+# ── 派单来源检验（项目管家层级）────────────────────────────────────────
+# 判定调用者身份（session:window），决定能否派单 + 是否要通知真管家。
+# 真管家路径完全不变（早放行）；普通 worker 越权调 tspawn 被拒（红线脚本层强制）。
+PB_SPAWN=0          # 调用者是项目管家时置 1，spawn 成功后 talk 真管家
+PB_NS=""            # 项目管家的命名空间（${SESSION_PREFIX}<projectx>）
+CALLER_ID=""        # session:window，audit 用
+
+# 过渡期 allowlist：实验性项目管家（还没改用 ${SESSION_PREFIX}<projectx>-PB-L<n>-F<n> 后缀命名）。
+# key=剥掉 -L<n>-F<n> 的 base 名，value=授权命名空间。新 PB 一律走 -PB- 后缀不进此表，
+# 这是 bridge，建议实验性 PB 下次重启改名带 -PB- 后缀。
+declare -A LEGACY_PB=()
+
+if [[ "${TSPAWN_FORCE:-0}" == "1" ]]; then
+  echo "⚠️ TSPAWN_FORCE=1 → 跳过派单来源检验（bootstrap/应急/测试）" >&2
+else
+  caller_session=""
+  caller_window=""
+  if [[ -n "${TMUX:-}" ]]; then
+    caller_session=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_name}' 2>/dev/null || echo "")
+    caller_window=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{window_name}' 2>/dev/null || echo "")
+  fi
+  CALLER_ID="${caller_session}:${caller_window}"
+
+  if [[ -z "$caller_session" ]]; then
+    # 不在 tmux（手动 ssh / 脚本）→ fail-open 放行（保留灵活性，非安全边界）
+    echo "ℹ️ 派单来源：未在 tmux 内（手动/脚本）→ 放行"
+  elif [[ "$caller_session" == "${SERVICE_SESSION}" && "$caller_window" == "butler" ]]; then
+    # 真管家（service 容器内 butler window）→ 放行一切（向后兼容，零行为变化）
+    :
+  elif [[ "$caller_session" == "${BUTLER_SESSION}" ]]; then
+    # 真管家（独立 butler session 形态）→ 放行一切
+    :
+  elif [[ "$caller_session" == "${SERVICE_SESSION}" ]]; then
+    # service 容器内非 butler window = chore-runner / chore-monitor → 拒
+    echo "❌ 派单来源检验未过：调用者 $CALLER_ID（service worker）不能 tspawn。" >&2
+    echo "   红线：派单是真管家专属。chore-runner 只起草 prompt，由真管家 tspawn。" >&2
+    exit 5
+  elif [[ "$caller_session" =~ ^(${SESSION_PREFIX}.+)-PB-L[012]-F[0-4]$ ]]; then
+    # 项目管家 → 只放行自己命名空间内目标
+    PB_NS="${BASH_REMATCH[1]}"
+    if [[ "$SESSION" == "$PB_NS-"* ]]; then
+      PB_SPAWN=1
+      echo "ℹ️ 派单来源：项目管家 $caller_session（命名空间 $PB_NS-*）→ 放行目标 $SESSION"
+    else
+      echo "❌ 派单来源检验未过：项目管家 $caller_session 只能在命名空间 $PB_NS-* 内派单。" >&2
+      echo "   目标 $SESSION 越界。如需跨命名空间派单，请 talk 真管家。" >&2
+      exit 5
+    fi
+  else
+    # 过渡期 allowlist：实验性项目管家（还没改 -PB- 后缀名）
+    legacy_base=""
+    if [[ "$caller_session" =~ ^(${SESSION_PREFIX}.+)-L[012]-F[0-4]$ ]]; then
+      legacy_base="${BASH_REMATCH[1]}"
+    fi
+    if [[ -n "$legacy_base" && -n "${LEGACY_PB[$legacy_base]:-}" ]]; then
+      PB_NS="${LEGACY_PB[$legacy_base]}"
+      if [[ "$SESSION" == "$PB_NS-"* ]]; then
+        PB_SPAWN=1
+        echo "ℹ️ 派单来源：实验性项目管家 $caller_session（allowlist 命名空间 $PB_NS-*）→ 放行 $SESSION"
+      else
+        echo "❌ 派单来源检验未过：实验性项目管家 $caller_session 只能在命名空间 $PB_NS-* 内派单。" >&2
+        echo "   目标 $SESSION 越界。如需跨命名空间派单，请 talk 真管家。" >&2
+        exit 5
+      fi
+    else
+      # 普通业务 worker → 拒（红线脚本层强制）
+      echo "❌ 派单来源检验未过：调用者 $CALLER_ID（普通 worker）不能 tspawn。" >&2
+      echo "   红线：派单是真管家 / 项目管家专属。如需派单，talk 真管家。" >&2
+      exit 5
+    fi
+  fi
+fi
+
+# ── --dry-run 短路：来源检验过了就打印计划退出，不真起 cc ─────────────────────
+if (( DRY_RUN == 1 )); then
+  echo "🧪 --dry-run：来源检验通过，将执行以下计划（不真起 cc）："
+  echo "   - 起 detached session: $SESSION (cwd ${PROJECT_ROOT}) + ${CLI_CMD}"
+  echo "   - 注入 prompt: $PROMPT ($(wc -l < "$PROMPT") 行)"
+  (( NO_BOARD == 0 ))    && echo "   - board_register \"$SESSION\" \"${TASK:-待补 worker 摸排}\""
+  (( NO_SENTINEL == 0 )) && echo "   - sentinel watch（tmux 名含 trust+tier 后缀，daemon 自动拾取）"
+  (( PB_SPAWN == 1 ))    && echo "   - 🐣 talk ${BUTLER_SESSION}（项目管家生命周期开始点通知）"
+  exit 0
+fi
+
 # 1. 起 detached session（cwd = ${PROJECT_ROOT} 让 cc 启动在 repo 根）+ 启 cc
-tmux new-session -d -s "$SESSION" -c ${PROJECT_ROOT}
+# -x 200 -y 40：detached pane 默认掉进 tmux default-size 80x24，cc 渲染 >24 行权限框时
+#   底锚顶裁、选项行漏在可截屏区外 → daemon capture-pane 看不见 → L0 秒批不触发（卡框事故）。
+#   40 行装下绝大多数框，从源头消除盲区。不锁 window-size manual：用户 attach 时跟随其终端尺寸。
+tmux new-session -d -s "$SESSION" -x 200 -y 40 -c ${PROJECT_ROOT}
 tmux send-keys -t "$SESSION" "${CLI_CMD}" Enter
 
-# 2. poll cc 就绪（最多 15s，每 0.5s 查一次 capture-pane 看 ❯ prompt）
+# 2. poll cc 就绪（最多 60s，每 0.5s 查一次 capture-pane 看 ❯ prompt；见 ❯ 即继续不死等。
+#    revive 同款 until-loop 是 120s；spawn 场景 60s 已覆盖 update 横幅拖慢的 ~20-25s 实测值）
 ready=0
-for _ in $(seq 1 30); do
+for _ in $(seq 1 120); do
   sleep 0.5
   if tmux capture-pane -t "$SESSION" -p | grep -qF "❯"; then
     ready=1
@@ -45,7 +239,9 @@ for _ in $(seq 1 30); do
 done
 
 if [[ $ready -eq 0 ]]; then
-  echo "❌ cc 启动超时（15s 未见 ❯ prompt），session 留着方便手动救场: tmux attach -t $SESSION" >&2
+  echo "❌ cc 启动超时（60s 未见 ❯ prompt），session 留着方便手动救场: tmux attach -t $SESSION" >&2
+  echo "   提示：cc 可能只是启动慢（升级横幅/首屏渲染拖延），先 look $SESSION 确认——" >&2
+  echo "   若已停在 ❯ 输入框，手动补完即可：tpush $SESSION <prompt-file> + board_register" >&2
   exit 3
 fi
 
@@ -62,4 +258,42 @@ sleep 1
 tmux send-keys -t "$SESSION" Enter
 
 echo "✅ spawned $SESSION + 注入 $(wc -l < "$PROMPT") 行 prompt"
+echo "   实际 session 名：$SESSION"
 echo "   attach: tmux attach -t $SESSION  (或新终端窗口跑这条)"
+
+# 5. 自动 board_register（responsibility transfer）
+#    转移 worker Step 0.5 自注册职责到本层 —— worker 不必再做认知负担。
+#    Task 描述：用 --task arg；没传就用占位"待补 worker 摸排"，worker 看到
+#    "待补"应在 Phase 1 摸排时补上详细描述。
+#    jsonl 此刻还没生成（cc 刚启动），用 "待补" placeholder；worker 后续会刷新。
+if (( NO_BOARD == 0 )); then
+  task_desc="${TASK:-待补 worker 摸排}"
+  if command -v board_register >/dev/null 2>&1; then
+    # board_register 函数（/usr/local/bin/board_register launcher 已就绪）
+    if board_register "$SESSION" "$task_desc" "待补" 2>&1 | sed 's/^/   /'; then
+      echo "✅ board_register 落地（Edit-only，等下次业务 commit piggyback）"
+    else
+      echo "⚠️  board_register 失败（不致命，worker 可在 Step 0.5 兜底重试）"
+    fi
+  else
+    echo "⚠️  board_register 命令不可用 → 跳过自动注册，worker 需走 Step 0.5 兜底"
+  fi
+fi
+
+# 6. sentinel 自动注册（tmux 名作真相后，session 已带 `-L<n>-F<n>` 后缀，
+#    daemon discover_workers 下 tick 自动拾取，无需显式 register。`--no-sentinel`
+#    flag 保留为占位 no-op 不报错（兼容旧 prompt 模板）。
+if (( NO_SENTINEL == 0 )); then
+  echo "✅ sentinel watch（tmux 名 $SESSION 含 trust+tier 后缀，daemon 下 tick 自动拾取）"
+fi
+
+# 7. 项目管家生命周期开始点通知：调用者是项目管家时，spawn 成功后
+#    自动 talk 真管家报备（脚本兜底，PB 忘不了）。best-effort 不阻断。
+if (( PB_SPAWN == 1 )); then
+  if command -v talk >/dev/null 2>&1 && \
+     talk ${BUTLER_SESSION} "🐣 项目管家 ${CALLER_ID%%:*} 派出子对话 $SESSION (命名空间 $PB_NS-*)" >/dev/null 2>&1; then
+    echo "✅ 已 talk 真管家（生命周期开始点通知：派出 $SESSION）"
+  else
+    echo "⚠️ talk 真管家失败（不致命；PB 可手动 talk 补报）" >&2
+  fi
+fi

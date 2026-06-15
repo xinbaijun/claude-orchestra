@@ -1,7 +1,7 @@
 #!/bin/bash
 # tpush — 给现存 cc worker push prompt（load-buffer + paste-buffer + Enter 三件套）
 #
-# Step 0 防呆（5-18 加）：检查目标是否在权限框（cc 1/2/3 选项选择器），命中
+# Step 0 防呆：检查目标是否在权限框（cc 1/2/3 选项选择器），命中
 # fail-fast 不真 push —— cc 权限选择器会吃 paste / 把多行 markdown 误解析为
 # 按键，任务直接丢。
 #
@@ -13,23 +13,45 @@
 #   0  成功
 #   1  prompt 文件不存在
 #   2  session 不存在
-#   3  目标在权限框等待批准（5-18 加）
+#   3  目标在权限框等待批准
 
 set -euo pipefail
 
-SESSION="${1:?用法: tpush <session> <prompt-file> [--force]}"
+INPUT="${1:?用法: tpush <session> <prompt-file> [--force]}"
 PROMPT="${2:?用法: tpush <session> <prompt-file> [--force]}"
 FORCE="${3:-}"
+
+# ── resolve_target helper（service worker 搬家透明 fallback）─────
+# 输入：chore-runner  →  输出：chore-runner（独立 session 在）OR ${SERVICE_SESSION}:chore-runner（window 在）
+# 输入：foo:0          →  输出原样（已是 session:window 形式）
+# 输入：未知           →  原样返回 + exit 1
+resolve_target() {
+  local input="$1"
+  if [[ "$input" == *:* ]]; then
+    echo "$input"
+    return 0
+  fi
+  if tmux has-session -t "$input" 2>/dev/null; then
+    echo "$input"
+    return 0
+  fi
+  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
+    echo "${SERVICE_SESSION}:$input"
+    return 0
+  fi
+  echo "$input"
+  return 1
+}
 
 if [[ ! -f "$PROMPT" ]]; then
   echo "❌ prompt 文件不存在: $PROMPT" >&2
   exit 1
 fi
 
-if ! tmux has-session -t "$SESSION" 2>/dev/null && ! tmux list-windows -t "${SESSION%%:*}" 2>/dev/null | grep -q .; then
-  echo "❌ target 不存在: $SESSION（tmux ls / tmux list-windows 看下）" >&2
+SESSION=$(resolve_target "$INPUT") || {
+  echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
   exit 2
-fi
+}
 
 # Step 0: 权限框检测（--force 跳过）
 if [[ "$FORCE" != "--force" ]]; then
@@ -40,7 +62,7 @@ if [[ "$FORCE" != "--force" ]]; then
     原因：${CLI_CMD} 权限选择器会吃 paste / 把多行 markdown 误解析为按键，任务直接丢
     选项：
       1. tmux attach -t $SESSION  → 批准权限 → 再 tpush
-      2. tpush $SESSION $PROMPT --force（跳过检查，仅紧急 case）
+      2. tpush $INPUT $PROMPT --force（跳过检查，仅紧急 case）
 EOF
     exit 3
   fi
