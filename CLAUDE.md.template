@@ -75,6 +75,31 @@ ${PROJECT_ROOT}/
 
 ## 【工作流通用段 — 模板自带，不要改】
 
+### 配置变量 `${...}` 怎么解析（copy-and-go，无需 sed）
+
+本模板 copy-and-go：复制到工作目录即可用，**不需要**跑 sed 把值烤进文件。下面的工具脚本
+和 SOP 里出现的 `${...}` 占位符在**运行时**解析：
+
+- **shell 工具脚本**：每个脚本顶部 `source scripts/orchestra-env.sh`，它用 `git rev-parse`
+  探测 `PROJECT_ROOT`、派生其余值，并把 `scripts/` 加进 PATH（裸名 `peek` / `tspawn` 可调）。
+- **本文件 + `.claude/commands/*.md` 等 SOP 里的 `${...}`**：你（Claude）读到时按下面的值代入。
+
+| 变量 | 默认值 | 改默认 |
+|---|---|---|
+| `${PROJECT_ROOT}` | `git rev-parse --show-toplevel`（仓根） | — |
+| `${PROJECT_NAME}` | 仓根目录名 | `orchestra.conf` |
+| `${CLI_CMD}` | `claude` | `orchestra.conf`（用 wrapper 如 `cc` 时改） |
+| `${GIT_WRAPPER}` | `git` | `orchestra.conf`（用 wrapper 如 `gh`/自写时改） |
+| `${BUTLER_SESSION}` | `manager` | `orchestra.conf` |
+| `${SESSION_PREFIX}` | `<项目名>-` | `orchestra.conf` |
+| `${SERVICE_SESSION}` | `<SESSION_PREFIX>services` | `orchestra.conf` |
+| `${PROJECT_SUBDIR}` | 空（扁平 repo） | `orchestra.conf` |
+
+**实际值看哪**：`scripts/orchestra.conf`（用户的覆盖；没这文件就全走上表默认）。要改默认：
+`cp scripts/orchestra.conf.example scripts/orchestra.conf` 后取消注释要改的项。
+可选便利脚本 `bash scripts/install.sh` 帮你把 `scripts/` 一次性加进 shell rc 的 PATH +
+配 tmux bell —— **不跑也行**，手动把 `scripts/` 加进 PATH 即可。
+
 ### 每次会话开头（按顺序读这 4 个地方）
 
 1. `CLAUDE.md`（本文件，规则）

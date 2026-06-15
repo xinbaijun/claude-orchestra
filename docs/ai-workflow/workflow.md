@@ -37,7 +37,7 @@
 
 **关键约定：**
 
-- **CC 命令是 `${CLI_CMD}`**（init.sh 配置）。所有自动化脚本和交接 prompt 里都用 `${CLI_CMD}`
+- **CC 命令是 `${CLI_CMD}`**（默认 `claude`，用 wrapper 在 `scripts/orchestra.conf` 改）。所有自动化脚本和交接 prompt 里都用 `${CLI_CMD}`
 - **tmux session 名 ≡ CC `/rename` 名**：ASCII 限定（小写英文 + 短横线 2-4 词，如 `login-thirdparty-bottom`）。tmux 对中文 session 名容忍度差
 - **总览靠 session_board.md**：`tmux ls` 只看到 session 名，要看每个对话在干啥/卡哪去 `docs/ai-workflow/session_board.md`
 - **关机不收摊**：晚上 `Ctrl+b d` detach 即可
@@ -171,7 +171,7 @@ ${PROJECT_ROOT}/
 ├── CLAUDE.md                              ⭐ 规则入口（工作流真相在这）
 ├── .claude/
 │   ├── settings.json                      Notification hook + 通用 allow rules
-│   ├── settings.local.json                项目个人配置（.gitignore，init.sh 生成）
+│   ├── settings.local.json                项目个人配置（.gitignore，从 .example 复制 / install.sh 生成）
 │   └── commands/
 │       ├── done.md / 收工.md              /done 命令的 10 步收尾 SOP
 │       ├── butler.md / 管家.md            /butler 命令的 5 段摘要
@@ -180,8 +180,10 @@ ${PROJECT_ROOT}/
 │       ├── catchup.md / 盘点.md           /catchup 命令的 3 步中场补漏
 │       └── daily.md / 日报.md             /daily 命令的 4 步日报
 │
-├── scripts/                               工具链源码（重装 → `bash scripts/install.sh` 一键恢复）
-│   ├── install.sh                         往 /usr/local/bin/ 装薄壳 launcher
+├── scripts/                               工具链源码（copy-and-go：复制即用，裸名靠 PATH）
+│   ├── orchestra-env.sh                   运行时配置探测（每个工具顶部 source）
+│   ├── orchestra.conf.example             可选配置覆盖（CLI/session 名等）
+│   ├── install.sh                         可选便利：chmod +x + PATH 入 rc + tmux conf
 │   ├── tspawn                             一键 spawn worker
 │   ├── tpush                              push prompt 到现存 worker（权限框防呆）
 │   ├── revive                             cc --resume 救活 + 自动搬板
@@ -296,7 +298,7 @@ CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
 | 旧对话不会 upsert session_board | 让它打一次 `/catchup`（或显式说「重读 CLAUDE.md」） |
 | 管家对话想动任何文件 | 拒绝；派 chore-runner（小修）或新开 worker（大活）。管家彻底只读 |
 | resume_here.md 全部条目灌进上下文 | 新对话先告诉 Claude 要做哪个，只取那一条作为工作上下文 |
-| slash command 中文名失败 | sshfs 偶发；用 ASCII 别名 |
+| slash command 中文名失败 | 终端/输入法偶发；用 ASCII 别名 |
 | workflow.md 和 CLAUDE.md 不一致 | 以 CLAUDE.md 为准；workflow.md 是地图，CLAUDE.md 是法典 |
 | 多对话同时改同一个流程文件冲突 | 暂无文件锁，靠 Edit 工具"File modified since read"兜底重试 |
 

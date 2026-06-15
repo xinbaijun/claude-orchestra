@@ -182,7 +182,7 @@ tspawn <session-name> .prompts/<session-name>.md
 
 **如果 tspawn 失败**（cc 没起 / 超时 / session 重名）→ **不要瞎兜底**，老实告诉用户失败原因 + exit code 让他切过去手动救场。
 
-**Fallback**（`tspawn` 不在 PATH —— 还没跑过 `bash scripts/install.sh`）：手动跑这 8 行 raw tmux：
+**Fallback**（`tspawn` 不在 PATH —— `scripts/` 还没进 PATH）：先 `source scripts/orchestra-env.sh`（即把 scripts/ 入 PATH），或手动跑这 8 行 raw tmux：
 
 ```bash
 tmux new -s <session-name> -d -c ${PROJECT_ROOT}    # 1. 起 detached session
@@ -195,7 +195,7 @@ tmux paste-buffer -t <session-name>                   # 6. paste
 tmux send-keys -t <session-name> Enter                # 7. submit
 ```
 
-跑通后回头 `bash ${PROJECT_ROOT}/scripts/install.sh` 装 launcher。
+跑通后回头 `bash scripts/install.sh`（可选便利：把 scripts/ 一次性加进 shell rc 的 PATH）。
 
 ## Step 6.5 — 立即派 chore-runner 兜底 check（worker 自注册失败的 fallback）
 
@@ -255,6 +255,6 @@ tpush <worker> .prompts/<task-name>.md --force  # 紧急 case 跳过
 
 ## 注意
 
-- 启动 Claude Code 用 `${CLI_CMD}` 命令（init.sh 配置时填的）
+- 启动 Claude Code 用 `${CLI_CMD}` 命令（默认 claude，用 wrapper 在 scripts/orchestra.conf 改）
 - prompt 文件先 `Write` 到 `.prompts/<name>.md`，再 load-buffer + paste-buffer 注入（多行内容不能直接 send-keys，会丢换行）
 - 派单完管家不主动介入子对话；子对话自己按 CLAUDE.md 规则 upsert `session_board.md`
