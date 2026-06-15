@@ -261,6 +261,44 @@ scripts/orchestra.conf` 后取消注释要改的项（`orchestra.conf` 已 gitig
 10 步走完含 push 完工通知给管家
 ```
 
+### 监督 daemon（sentinel）参考
+
+> 只在你要上 **Pattern 6（自动批权限框）** 时才需要。worker ≤3 个可不上 daemon，手动批就够。
+
+**核心脚本**（都在 `scripts/`）：
+
+| 脚本 | 角色 |
+|---|---|
+| `sentinel` | CLI 入口：`start` / `stop` / `restart` / `status` / `register` / `set-trust` / `set-freq` / `log` |
+| `sentinel-daemon` | 常驻主循环：枚举 session → 扫权限框 → 按 trust 档分流 → tick 末尾 atomic write `var/sentinel/state.json` |
+| `sentinel-daemon-keeper` | 永生 wrapper：daemon 异常 exit 后 15s 自动 respawn（由 `sentinel start` 经 nohup 起） |
+| `sentinel-jsonl-tail` | 反查 cc jsonl mtime（判 worker 活跃度，喂给 daemon / `peek`） |
+| `chore-monitor-*` 套件 | 监督员 cc 的纯机械算子（`route` 判危 / `board-sweep` / `tick` 等），daemon 与 chore-monitor cc 内部调 |
+
+**启停**：`sentinel start`（经 keeper 起）/ `sentinel stop` / `sentinel status` 看状态。
+
+**watchlist = tmux session 名后缀本身**（无独立注册表文件）：daemon 只管名字带完整 `-L<n>-F<n>` 后缀的 session（opt-in；`tmux kill-session` 即自动剔除）。
+
+**L 档（trust — 撞权限框怎么处理）**
+
+| 档 | 撞框行为 | 适用 |
+|---|---|---|
+| `L0` | 秒自动 Yes，不 extract 不 escalate | service worker / 你显式信全档的 worker |
+| `L1` | safe 清单自动批；不安全 → 推 chore-monitor cc 全自动判 | 信任度高的业务 worker |
+| `L2` | safe 清单自动批；不安全 → 推 chore-monitor，高危再 PUSH-BUTLER 等人决策 | 默认业务 worker |
+
+**F 档（freq — 多久扫一次，对深 idle worker 自适应降频）**
+
+| 档 | scan 间隔 | 适用 |
+|---|---|---|
+| `F0` | 5s | service worker（高频盯） |
+| `F1` | 8s | 业务 worker 默认（撞框反应窗口） |
+| `F2` | 30s | 半 idle |
+| `F3` | 600s（10 min） | 深 idle |
+| `F4` | 3600s（1 hour） | dormant（人挂起的） |
+
+**改档**：`sentinel register <session> <L0|L1|L2> [F<n>]` 落到 tmux 名后缀；`sentinel set-trust` / `set-freq` 单独改某一档。撞框 cooldown（throttle）跟 trust 绑：L0=5s / L1=30s / L2=60s。
+
 ### 自由定制
 
 - **git wrapper**：默认 `git`，有 wrapper（`gh` / 自写）→ `orchestra.conf` 填 `GIT_WRAPPER`
