@@ -1,0 +1,101 @@
+#!/bin/bash
+# chore-monitor-drift-check — Step 5 session-content drift 判断（5.2-5.5，5.1 task 提炼仍 LLM 干）
+#
+# 替代 chore-monitor SOP Step 5 inline bash（recent5 cache + 阈值判 + git log 累积确权 + 24h 节流）
+#
+# 用法：chore-monitor-drift-check <session> <task_short_string>
+#   <task_short_string> 由 cc LLM 从 capture-pane 提炼出（~30 字内 task 概述）
+#
+# 行为（recent5 持久化归 chore-monitor-board-upsert task_q= 维护，本脚本只读不写）：
+#   ⚠️ 调用顺序：**先 drift-check 再 board-upsert task_q=**（队列必须是纯历史；
+#      入队后 head 永远 == 新 task，没法区分「稳定」和「刚切换」）
+#   1. 读 board.md 该 session 备注列 `recent5=[...]` 队列（dedup 队列，head = 上轮 task）
+#   2. head == 新 task → 稳定态 NODRIFT
+#   3. 新 task 在队列任意位置出现过 → 回到旧任务 NODRIFT
+#   4. 队列没满 5 → 历史不足 NODRIFT
+#   5. 队列满 5 + 新 task 全不重合 → CANDIDATE → 调 chore-monitor-step5-driftgit 拿最近
+#      commits → cc LLM 真判 drift（本脚本不做语义判，只输出 candidate + commit 主题列）
+#   6. 24h 节流：上次 drift push ts < 24h → skip
+#
+# ⚠️ 入参 task 的 sanitize+截 20 字规则跟 board-upsert task_q= 完全一致（对比依赖严格相等）
+#
+# 输出：stdout 一行 TAB 分隔
+#   NODRIFT      <session>   cache=<count>/5
+#   CANDIDATE    <session>   commits=<count>   ↓ commit 主题列继续 stdout 多行（喂 LLM 判）
+#   THROTTLED    <session>   last_push_<ts>
+
+set -uo pipefail
+
+
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
+BOARD_FILE="${BOARD_FILE:-${PROJECT_ROOT}/docs/ai-workflow/session_board.md}"
+STATE_FILE="${DRIFT_STATE_FILE:-$XHM_VAR/chore-monitor/drift.json}"
+THROTTLE_SEC=86400
+
+if [[ $# -lt 2 ]]; then
+  echo "用法: chore-monitor-drift-check <session> <task_short_string>" >&2
+  exit 1
+fi
+
+SESSION="$1"
+NEW_TASK="$2"
+NOW=$(date +%s)
+
+# sanitize + 截 20 字 — 必须跟 chore-monitor-board-upsert task_q= 规则一致（严格相等对比）
+NEW_TASK=$(echo "$NEW_TASK" | tr -d '|[]"' | tr '\n' ' ' | sed 's/^ *//;s/ *$//')
+NEW_TASK="${NEW_TASK:0:20}"
+
+# 节流 check
+LAST_TS=0
+if [[ -f "$STATE_FILE" ]]; then
+  LAST_TS=$(jq -r --arg k "$SESSION" '.[$k].last_push // 0' "$STATE_FILE" 2>/dev/null || echo 0)
+fi
+
+if (( NOW - LAST_TS < THROTTLE_SEC )); then
+  echo "THROTTLED	${SESSION}	last_push_${LAST_TS}"
+  exit 0
+fi
+
+# 读 recent5 cache from board.md 该 session 行备注 `recent5=[...]`
+ROW=$(awk -v s="$SESSION" '
+  /^## 活跃对话/{in_active=1; next}
+  /^## 历史活跃/{in_active=0}
+  in_active && $0 ~ "^\\| `" s "`" { print; exit }
+  # ⚠️ 别写 "\\`"：gawk 动态 regex 里 \` 是 GNU 锚点（buffer 开头）不是字面反引号，永远匹配不上
+' "$BOARD_FILE")
+
+# 提取 recent5 字段（json 数组 string 形式；由 board-upsert task_q= 维护，本脚本只读）
+CACHE_JSON='[]'
+if [[ "$ROW" =~ recent5=(\[[^]]*\]) ]]; then
+  CACHE_JSON="${BASH_REMATCH[1]}"
+fi
+
+CACHE_LEN=$(echo "$CACHE_JSON" | jq 'length' 2>/dev/null || echo 0)
+HEAD_ITEM=$(echo "$CACHE_JSON" | jq -r '.[0] // ""' 2>/dev/null || echo "")
+
+# 判 candidate（队列是纯历史 — 本脚本必须在 board-upsert task_q= **之前**调）：
+#   head == 新 task → 稳定态；新 task 在队列出现过 → 回旧任务；队列没满 → 历史不足；全否 → candidate
+#   （fuzzy match 由 LLM 干，本脚本严格相等）
+IS_CANDIDATE=0
+if [[ -n "$NEW_TASK" && "$NEW_TASK" != "$HEAD_ITEM" ]] && (( CACHE_LEN >= 5 )); then
+  COLLISION=$(echo "$CACHE_JSON" | jq --arg t "$NEW_TASK" 'map(. == $t) | any')
+  if [[ "$COLLISION" == "false" ]]; then
+    IS_CANDIDATE=1
+  fi
+fi
+
+if (( IS_CANDIDATE == 0 )); then
+  echo "NODRIFT	${SESSION}	cache=${CACHE_LEN}/5"
+  exit 0
+fi
+
+# Candidate → 拿 git log
+COMMITS=$(chore-monitor-step5-driftgit "$SESSION" 2>/dev/null || echo "")
+COMMIT_COUNT=$(echo "$COMMITS" | grep -c '.' || echo 0)
+
+echo "CANDIDATE	${SESSION}	commits=${COMMIT_COUNT}"
+echo "$COMMITS"
+
+# 调用方在 LLM 判完 drift 后**手动**调用本脚本带 --mark-pushed 更新节流 state
+# （避免本脚本 false candidate 也吃掉 24h 节流）

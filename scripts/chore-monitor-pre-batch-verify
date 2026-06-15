@@ -1,0 +1,67 @@
+#!/bin/bash
+# chore-monitor-pre-batch-verify — 批前二次 verify (check 1 + check 2)
+#
+# 替代 chore-monitor SOP Step 3.5（~65 行 inline bash 两阶段 check）
+#
+# 用法：chore-monitor-pre-batch-verify <session-with-or-without-window>
+#
+# 输出：stdout 一行 TAB 分隔
+#   OK	<attach-state>	可以 fall through 到 send keys
+#   FRAME-GONE	—	框已消失（用户/管家刚批 / cc 已过），不要 send keys
+#
+# <attach-state> 子串（audit log 用，不影响 OK 决策）：
+#   no-attach                       — 无 client attach 该 session
+#   focus-elsewhere                 — client attach 但 focus 不在该 worker window
+#   focus-here-2nd-hit-override     — client attach + focus 在 worker window（2-hit 后视同没在看）
+#
+# 粒度从「该 session 有无 client」升级到「client 当前 focus 是不是该 worker window」。
+# 去 ATTACH-LOG veto：daemon 已 silent-1st-hit 给用户反应窗口，到 verify 这一步
+#         必然是 hit≥2 = 用户大概率没在看（在跑测试 / 切窗口想），focus_here 不再 veto，
+#         仅记录在 audit reason 列。旧 ATTACH-LOG 让 monitor 反复 skip 同框（实测 14+ 次循环）。
+#
+# 完整 cc 调用模式：
+#   verdict=$(chore-monitor-pre-batch-verify "$session" | cut -f1)
+#   case "$verdict" in
+#     FRAME-GONE) return 0 ;;
+#     OK) tmux send-keys -t "${session}:0" Enter ;;
+#   esac
+
+set -uo pipefail
+
+if [[ $# -lt 1 ]]; then
+  echo "用法: chore-monitor-pre-batch-verify <session-with-or-without-window>" >&2
+  exit 1
+fi
+
+ARG="$1"
+# 拆 session 和 window index
+if [[ "$ARG" == *:* ]]; then
+  SESSION="${ARG%%:*}"
+  WINDOW="${ARG##*:}"
+else
+  SESSION="$ARG"
+  WINDOW="0"
+fi
+
+# ── check 2 先跑（sleep 2 + capture 框还在?）── 提前拦 FRAME-GONE 省 list-clients
+sleep 2
+RECAP=$(tmux capture-pane -t "${SESSION}:${WINDOW}" -p 2>/dev/null | tail -20)
+
+if ! echo "$RECAP" | grep -qE 'Do you want to proceed\?|❯ 1\.|❯ 2\.'; then
+  echo "FRAME-GONE	—	user-or-butler-handled"
+  exit 0
+fi
+
+# ── check 1: 用户 focus 检测（window-focused 粒度）─────────────
+# tmux client 看 session 的 active window；session.active_window = display-message -p '#I'。
+# focus-here ⟺ 该 session 有 client attached + active_window == 该 worker window
+ATTACH_SESSION=$(tmux list-clients -t "$SESSION" 2>/dev/null | wc -l)
+SESSION_ACTIVE_WIN=$(tmux display-message -t "$SESSION" -p '#I' 2>/dev/null || echo "")
+
+if (( ATTACH_SESSION > 0 )) && [[ "$SESSION_ACTIVE_WIN" == "$WINDOW" ]]; then
+  echo "OK	focus-here-2nd-hit-override:clients=${ATTACH_SESSION},active-win=${SESSION_ACTIVE_WIN}	user-focused-but-2nd-hit-so-probably-not-watching"
+elif (( ATTACH_SESSION > 0 )); then
+  echo "OK	focus-elsewhere:clients=${ATTACH_SESSION},active-win=${SESSION_ACTIVE_WIN},want=${WINDOW}	user-attached-other-window"
+else
+  echo "OK	no-attach	safe-to-send-keys"
+fi

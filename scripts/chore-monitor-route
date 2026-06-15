@@ -1,0 +1,107 @@
+#!/bin/bash
+# chore-monitor-route — 撞框路由判决（trust-level × classify-verdict → action）
+#
+# 替代 chore-monitor SOP 自动批 4 步里的「查 trust + classify + 路由」决策树。
+# 把决策表数据化，cc 拿到 action 直接走对应路径，少嵌 if/case。
+#
+# 用法：chore-monitor-route <session> "<cmd>"
+#
+# 内部：
+#   1. trust = sentinel trust-level <session>（无 entry → L2）
+#   2. verdict = chore-monitor-classify-cmd "<cmd>"（safe/med-danger/high-danger/uncertain）
+#   3. 查路由表 → action
+#
+# 输出：stdout 一行 TAB 分隔
+#   <action>\t<trust>\t<verdict>\t<rule-name>\t<reason>
+#
+#   action 枚举：
+#     AUTO        — 直接走 chore-monitor-auto-approve
+#     LLM-JUDGE   — chore-monitor cc 自己看 capture 判合理性 → 合理 auto-approve / 不合理 reject-worker
+#     PUSH-BUTLER — chore-monitor-notify-butler danger（high-danger 推管家不 LLM 判）
+#
+# 路由表（trust L0-L2 对齐 F0-F4 起点）：
+#   | trust | safe  | med-danger | high-danger | uncertain |
+#   |-------|-------|------------|-------------|-----------|
+#   | L0    | AUTO  | AUTO       | AUTO        | AUTO      |
+#   | L1    | AUTO  | LLM-JUDGE  | LLM-JUDGE   | LLM-JUDGE |
+#   | L2    | AUTO  | LLM-JUDGE  | PUSH-BUTLER | LLM-JUDGE |
+#
+# user-directive override：non-safe verdict 先调 chore-monitor-check-user-directive，
+# 命中 → ACTION=AUTO override 路由表。数据源 = cc jsonl（pane scrollback 不留 user 输入），
+# 脚本扫 worker jsonl 最近 5 条真人 user 输入 + 强删关键词 + cmd target basename/全路径匹配。
+# audit log 显示 user-directive-match rule + 截短用户原话，事后误判可追溯。
+#
+# 设计：
+#   L0（service worker / butler）— blanket-yes 全信任，包括 high-danger
+#       理由：service worker 命令性质均工具调用，rm -rf 概率极低；命中算 cc parser quirk
+#   L1 — 信任 worker 但仍人(monitor) 在中间，high 也让 LLM 判一下是否合理
+#   L2 — 默认 / 不熟 worker，high-danger 直接推管家拍板不让 LLM 判（兜底）
+
+set -uo pipefail
+
+if [[ $# -lt 2 ]]; then
+  echo "用法: chore-monitor-route <session> \"<cmd>\"" >&2
+  exit 1
+fi
+
+SESSION="$1"
+CMD="$2"
+
+# Stage 1: trust-level
+TRUST=$(sentinel trust-level "$SESSION" 2>/dev/null || echo "L2")
+[[ -z "$TRUST" ]] && TRUST="L2"
+
+# Stage 2: classify
+VERDICT_LINE=$(chore-monitor-classify-cmd "$CMD" 2>/dev/null || echo "uncertain\tclassify-failed\tclassify-cmd 调用失败")
+VERDICT=$(echo "$VERDICT_LINE" | cut -f1)
+RULE=$(echo "$VERDICT_LINE" | cut -f2)
+REASON=$(echo "$VERDICT_LINE" | cut -f3)
+
+# Stage 2.5: user-directive check（治"用户对话内已授权但 monitor 看不到上下文"误推）
+# 仅 non-safe verdict 走（safe 本来就 AUTO 不必查），命中 → ACTION=AUTO 直接 override 路由表
+# 数据源 = worker cc jsonl（pane scrollback cc 2.x 提交即清，抓不到 user 输入）
+DIRECTIVE_RESULT="NO-MATCH"
+DIRECTIVE_QUOTE="-"
+DIRECTIVE_KW="-"
+if [[ "$VERDICT" != "safe" ]]; then
+  DIR_LINE=$(chore-monitor-check-user-directive "$SESSION" "$CMD" 2>/dev/null || printf 'NO-MATCH\t-\tcheck-failed\n')
+  DIRECTIVE_RESULT=$(echo "$DIR_LINE" | cut -f1)
+  DIRECTIVE_QUOTE=$(echo "$DIR_LINE" | cut -f2)
+  DIRECTIVE_KW=$(echo "$DIR_LINE" | cut -f3)
+fi
+
+# Stage 3: 路由表（directive MATCH override → AUTO）
+ACTION=""
+if [[ "$DIRECTIVE_RESULT" == "MATCH" ]]; then
+  ACTION="AUTO"
+  RULE="user-directive-match"
+  REASON="用户原话授权 (kw=$DIRECTIVE_KW): \"$DIRECTIVE_QUOTE\""
+  printf '%s\t%s\t%s\t%s\t%s\n' "$ACTION" "$TRUST" "$VERDICT" "$RULE" "$REASON"
+  exit 0
+fi
+
+case "$TRUST" in
+  L0)
+    ACTION="AUTO"
+    ;;
+  L1)
+    case "$VERDICT" in
+      safe)                                    ACTION="AUTO" ;;
+      med-danger|high-danger|uncertain)        ACTION="LLM-JUDGE" ;;
+      *)                                       ACTION="LLM-JUDGE" ;;
+    esac
+    ;;
+  L2)
+    case "$VERDICT" in
+      safe)                                    ACTION="AUTO" ;;
+      med-danger|uncertain)                    ACTION="LLM-JUDGE" ;;
+      high-danger)                             ACTION="PUSH-BUTLER" ;;
+      *)                                       ACTION="LLM-JUDGE" ;;
+    esac
+    ;;
+  *)
+    ACTION="PUSH-BUTLER"  # 未知 trust 兜底安全
+    ;;
+esac
+
+printf '%s\t%s\t%s\t%s\t%s\n' "$ACTION" "$TRUST" "$VERDICT" "$RULE" "$REASON"

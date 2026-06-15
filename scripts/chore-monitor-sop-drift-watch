@@ -1,0 +1,95 @@
+#!/bin/bash
+# chore-monitor-sop-drift-watch — monitor SOP 漂移检测 + 自动完整重启
+#
+# 背景：chore-monitor 长跑 compaction 后把自己旧摘要当模板，连续 3 轮静默跳过
+#   Step 4 board-upsert + 整个 Step 5（甚至写出 "skipped per usual" 自我合理化）；
+#   --reload 软纠正被 cc Read 工具 "File unchanged" 短路救不回；完整重启后全新 context
+#   首轮即正常。结论：漂移不矫正，检测到直接换新 context。
+#
+# 原理：SOP 强制 round summary 逐步清单（Step 0-5 各一行，SKIP 也要写明）。本脚本
+#   capture monitor pane，取最近 2 个 "Round ... 完成" summary 块，grep 步骤 token；
+#   两块都缺 `Step 4` 或 `Step 5` → 判漂移 → restart-chore chore-monitor（节流 2h）。
+#   纯脚本无 LLM —— 用不会漂移的东西监督会漂移的东西。
+#
+# 调用方：sentinel-daemon 主 tick 每 SOP_DRIFT_CHECK_EVERY 次（≈10 min）后台调；
+#   手动跑 / --dry-run 亦可。
+#
+# 输出一行 TAB 分隔：
+#   OK             <target>  recent2-rounds-have-step45
+#   INSUFFICIENT   <target>  rounds=N/2（scrollback 不足 2 轮，刚重启常态）
+#   NO-WINDOW      chore-monitor  window-missing / capture-empty
+#   DRIFT-RESTARTED <target> rc=N
+#   DRIFT-THROTTLED <target> last_restart_HH:MM
+#   DRIFT-DRYRUN   <target>  would-restart
+#
+# audit log：$XHM_VAR/audit/sop-drift-watch.log（仅 DRIFT 事件记，OK 不刷屏）
+
+set -uo pipefail
+
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+STATE="${SOP_DRIFT_STATE_FILE:-$XHM_VAR/sentinel/sop-drift.json}"
+AUDIT="$XHM_VAR/audit/sop-drift-watch.log"
+THROTTLE_SEC="${SOP_DRIFT_THROTTLE_SEC:-7200}"
+BLOCK_LINES=25   # round marker 后取多少行当 summary 块
+
+DRY=0
+[[ "${1:-}" == "--dry-run" ]] && DRY=1
+
+# 找 monitor window（带 -L<n>-F<n> 后缀，动态解析不硬编码）
+win=$(tmux list-windows -t ${SERVICE_SESSION} -F '#{window_name}' 2>/dev/null | grep '^chore-monitor' | head -1)
+if [[ -z "$win" ]]; then
+  echo "NO-WINDOW	chore-monitor	window-missing"
+  exit 0
+fi
+target="${SERVICE_SESSION}:$win"
+
+pane=$(tmux capture-pane -t "$target" -p -S -1500 2>/dev/null || true)
+if [[ -z "$pane" ]]; then
+  echo "NO-WINDOW	$target	capture-empty"
+  exit 0
+fi
+
+# 最近 2 个 round summary 块（"Round ... 完成/complete" marker + 后续 BLOCK_LINES 行）
+markers=$(echo "$pane" | grep -n 'Round .*\(完成\|complete\)' | tail -2 | cut -d: -f1)
+count=0
+[[ -n "$markers" ]] && count=$(echo "$markers" | wc -l)
+if (( count < 2 )); then
+  echo "INSUFFICIENT	$target	rounds=$count/2"
+  exit 0
+fi
+
+drifted=0
+for ln in $markers; do
+  block=$(echo "$pane" | sed -n "${ln},$((ln + BLOCK_LINES))p")
+  if ! echo "$block" | grep -q 'Step 4' || ! echo "$block" | grep -q 'Step 5'; then
+    drifted=$((drifted + 1))
+  fi
+done
+
+if (( drifted < 2 )); then
+  echo "OK	$target	recent2-rounds-have-step45"
+  exit 0
+fi
+
+# ── 漂移确认（连续 2 轮缺步）──
+now=$(date +%s)
+last=0
+[[ -f "$STATE" ]] && last=$(jq -r '.last_restart // 0' "$STATE" 2>/dev/null || echo 0)
+if (( now - last < THROTTLE_SEC )); then
+  echo "DRIFT-THROTTLED	$target	last_restart_$(date -d "@$last" '+%H:%M' 2>/dev/null || echo "$last")"
+  exit 0
+fi
+
+if (( DRY == 1 )); then
+  echo "DRIFT-DRYRUN	$target	would-restart"
+  exit 0
+fi
+
+mkdir -p "$(dirname "$AUDIT")" "$(dirname "$STATE")" 2>/dev/null
+jq -n --argjson t "$now" '{last_restart: $t}' > "$STATE"
+ts=$(date '+%Y-%m-%d %H:%M')
+echo "$ts | DRIFT 检出（最近 2 轮 summary 均缺 Step 4/Step 5 token）→ restart-chore chore-monitor" >> "$AUDIT"
+restart-chore chore-monitor >> "$AUDIT" 2>&1
+rc=$?
+echo "$ts | restart-chore rc=$rc" >> "$AUDIT"
+echo "DRIFT-RESTARTED	$target	rc=$rc"

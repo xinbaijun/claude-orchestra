@@ -1,0 +1,51 @@
+#!/bin/bash
+# chore-monitor-mcp-detect — MCP failed 检测
+#
+# 替代 chore-monitor SOP 原 inline bash 块（避开 grep -oE 复杂 regex
+# '[a-zA-Z_][a-zA-Z0-9_-]+ · ✘ failed' 含 UTF-8 `·` `✘` + 多 pipe + paste -sd）
+#
+# 用法：chore-monitor-mcp-detect <session>
+#
+# 行为：tmux capture-pane 末 30 行 grep `MCP server failed` / `MCP servers failed`
+#       命中 → 尽量提取具体 failed server 名
+#
+# 输出：stdout 一行
+#   ""                    无 MCP failed
+#   "<server-list>"       逗号分隔 server 名（如 "server-a,server-b"）
+#   "(unknown)"           命中 failed 字样但具体 server 名抓不到
+#
+# exit 0 统一
+
+set -uo pipefail
+
+if [[ $# -lt 1 ]]; then
+  echo ""
+  exit 0
+fi
+
+SESS="$1"
+
+tail_text=$(tmux capture-pane -t "${SESS}:0" -p -S -30 2>/dev/null || true)
+if [[ -z "$tail_text" ]]; then
+  echo ""
+  exit 0
+fi
+
+# 命中 failed 字样？
+if ! echo "$tail_text" | grep -qE 'MCP server failed|MCP servers failed'; then
+  echo ""
+  exit 0
+fi
+
+# 尝试提取具体 server 名（含 UTF-8 `·` 和 `✘` marker）
+failed_servers=$(echo "$tail_text" \
+  | grep -oE '[a-zA-Z_][a-zA-Z0-9_-]+ · ✘ failed' 2>/dev/null \
+  | awk '{print $1}' \
+  | sort -u \
+  | paste -sd, -)
+
+if [[ -z "$failed_servers" ]]; then
+  echo "(unknown)"
+else
+  echo "$failed_servers"
+fi

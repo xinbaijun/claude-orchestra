@@ -1,0 +1,86 @@
+#!/bin/bash
+# chore-monitor-reject-worker — 拒绝 worker 撞框命令 + 跟 worker 沟通
+#
+# L1/L2 信任档 worker 撞 danger/uncertain → monitor LLM 判 unreasonable → 调本脚本
+# 把"拒绝 + 理由 + 建议"推给 worker 让他改命令重试。
+#
+# 用法：chore-monitor-reject-worker <session> <cmd-summary> <reason> [suggestion]
+#   <session>     worker 撞框的 session（如 <session>:0）
+#   <cmd-summary> 框里命令的短描述（~30 字内）
+#   <reason>      monitor 拒绝的理由（一句话）
+#   <suggestion>  可选，给 worker 的修改建议（多行用 \n 分隔）
+#
+# 流程：
+#   1. tmux send-keys Escape 退框（避免 reject msg 被当 Bash command 误吃）
+#   2. sleep 0.5 等 cc UI 退框稳定
+#   3. 写 $XHM_VAR/chore-monitor/reject-<session-sanitized>-<HHMM>.md（reject 完整内容）
+#   4. tpush <session> <reject-file> --force 推给 worker（worker 读 + 处理）
+#   5. chore-monitor-log 一条 REJECT 流水
+#   6. board-upsert frame=<HHMM>(拒绝)
+#
+# 输出：stdout 一行
+#   REJECTED   <session>   reject-file=<path>
+#   FAILED     <session>   <error-msg>
+
+set -uo pipefail
+
+
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
+if [[ $# -lt 3 ]]; then
+  echo "用法: chore-monitor-reject-worker <session> <cmd-summary> <reason> [suggestion]" >&2
+  exit 1
+fi
+
+SESSION="$1"
+CMD_SUMMARY="$2"
+REASON="$3"
+SUGGESTION="${4:-}"
+
+# 拆 session/window
+if [[ "$SESSION" == *:* ]]; then
+  TMUX_TARGET="$SESSION"
+else
+  TMUX_TARGET="${SESSION}:0"
+fi
+
+HHMM=$(date '+%H:%M')
+SESSION_SAFE=$(echo "$SESSION" | tr ':/' '__')
+REJECT_FILE="$XHM_VAR/chore-monitor/reject-${SESSION_SAFE}-${HHMM/:/}.md"
+
+# Step 1: Escape 退框
+if ! tmux send-keys -t "$TMUX_TARGET" Escape 2>/dev/null; then
+  echo "FAILED	${SESSION}	tmux-send-escape-failed"
+  exit 0
+fi
+sleep 0.5
+
+# Step 3: 写 reject 内容
+{
+  echo "🛑 **chore-monitor reject**：你撞框的 \"${CMD_SUMMARY}\" 不批"
+  echo ""
+  echo "**理由**：${REASON}"
+  if [[ -n "$SUGGESTION" ]]; then
+    echo ""
+    echo "**建议**："
+    echo -e "$SUGGESTION"
+  fi
+  echo ""
+  echo "---"
+  echo ""
+  echo "请改命令重试。如果你认为本命令确实必要 + 我误判 → 跑 \`echo '<理由>' >> $XHM_VAR/chore-monitor/appeal.log\` 申诉，下轮 /peek 我会读 + 重判 / 或 push 管家拍板。"
+} > "$REJECT_FILE"
+
+# Step 4: tpush --force（框已 Escape 退掉，但 force 兜底）
+if ! tpush "$SESSION" "$REJECT_FILE" --force >/dev/null 2>&1; then
+  echo "FAILED	${SESSION}	tpush-failed reject-file=${REJECT_FILE}"
+  exit 0
+fi
+
+# Step 5: audit log
+chore-monitor-log "🛑" "$SESSION" "撞框 \"${CMD_SUMMARY}\" REJECT (${REASON})" 2>/dev/null || true
+
+# Step 6: board upsert
+chore-monitor-board-upsert "$SESSION" "frame=${HHMM}(拒绝)" >/dev/null 2>&1 || true
+
+echo "REJECTED	${SESSION}	reject-file=${REJECT_FILE}"

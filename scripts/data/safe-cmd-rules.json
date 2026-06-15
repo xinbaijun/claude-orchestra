@@ -1,0 +1,150 @@
+{
+  "_meta": {
+    "version": "2026-06-04",
+    "spec": "chore-monitor safe / danger 命令分类规则",
+    "consumer": "scripts/chore-monitor-classify-cmd",
+    "test": "scripts/test/chore-monitor-classify-cmd.test.sh"
+  },
+  "safe_simple": [
+    {
+      "name": "readonly-query",
+      "regex": "^(sed[[:space:]]+-n|sort|find|grep|ls|cat|head|tail|wc|less|more|file|stat|du|df|which|type|whereis)([[:space:]]|$)",
+      "reason": "只读查询命令"
+    },
+    {
+      "name": "awk-readonly",
+      "regex": "^awk[[:space:]]+(-[FfvW]|'|\")",
+      "reason": "awk 只读（排除 -i inplace 修改）"
+    },
+    {
+      "name": "awk-readonly-noopts",
+      "regex": "^awk[[:space:]]+[^-]",
+      "reason": "awk 直接给 program string（无选项 / 无 -i inplace）"
+    },
+    {
+      "name": "sed-inplace-project-docs",
+      "regex": "^(sed[[:space:]]+-i|awk[[:space:]]+-i[[:space:]]+inplace)[[:space:]].*(docs/|\\.prompts/|claude_changes\\.md|session_board\\.md|pending_(tests|questions)\\.md|resume_here\\.md|notifications\\.md|butler_decisions\\.md)",
+      "reason": "项目文档/工作流文件 in-place edit"
+    },
+    {
+      "name": "gitwrapper-add-commit",
+      "regex": "^(cat[[:space:]]+<<[^|]+\\|[[:space:]]+)?${GIT_WRAPPER}[[:space:]]+(add-commit|add|commit|status|log|diff|branch|show|ls-files|config|remote)([[:space:]]|$)",
+      "reason": "${GIT_WRAPPER} 子命令脚本层已 allow / 撞框算 cc 异常"
+    },
+    {
+      "name": "tmux-automation",
+      "regex": "^tmux[[:space:]]+(send-keys|capture-pane|load-buffer|paste-buffer|list-sessions|list-windows|list-clients|has-session|display-message)([[:space:]]|$)",
+      "reason": "tmux 自动化命令"
+    },
+    {
+      "name": "project-wrappers-readonly",
+      "regex": "^(tspawn|tpush|revive|jsonl-status|myjsonl|peek|sentinel[[:space:]]+(list|status|log|events))([[:space:]]|$)",
+      "reason": "项目 wrapper（含 sentinel 只读子命令）"
+    },
+    {
+      "name": "conda-pip-npm-readonly",
+      "regex": "^(conda|pip|pip3|npm|pnpm|yarn)[[:space:]]+(install|list|show|info|search|outdated|view|config[[:space:]]+(get|list))([[:space:]]|$)",
+      "reason": "包管理器只读 / 标准安装"
+    },
+    {
+      "name": "curl-wget-localhost",
+      "regex": "^(curl|wget)[[:space:]].*(localhost|127\\.0\\.0\\.1)",
+      "reason": "本机 HTTP 请求"
+    },
+    {
+      "name": "mcp-tool-call",
+      "regex": "^mcp__[a-zA-Z_]",
+      "reason": "MCP server 调用（受限）"
+    },
+    {
+      "name": "chore-monitor-helper",
+      "regex": "^chore-monitor-(log|step0|step3|step45|step5|mcp-detect|classify-cmd|watchlist-sweep|notify-butler|board-upsert|drift-check|pre-batch-verify|auto-approve)([[:space:]]|$)",
+      "reason": "chore-monitor 自身打包脚本（trusted ASCII path）"
+    },
+    {
+      "name": "echo-tmp-log",
+      "regex": "echo[[:space:]].*>>[[:space:]]*/tmp/[^[:space:]]+\\.log([[:space:]]|;|$)",
+      "reason": "echo append /tmp/*.log 临时审计日志（无副作用）"
+    }
+  ],
+  "danger_simple": [
+    {
+      "name": "rm-recursive-or-force",
+      "regex": "(^|[[:space:]])rm[[:space:]]+(-[a-zA-Z]*[rRf]|--recursive|--force)",
+      "severity": "high",
+      "reason": "rm -r / rm -rf 任意路径"
+    },
+    {
+      "name": "git-destructive",
+      "regex": "(^|[[:space:]])git[[:space:]]+(push[[:space:]]+.*--force|reset[[:space:]]+--hard|clean[[:space:]]+-f)",
+      "severity": "high",
+      "reason": "git push --force / reset --hard / clean -f"
+    },
+    {
+      "name": "sudo",
+      "regex": "^sudo([[:space:]]|$)",
+      "severity": "high",
+      "reason": "sudo 任意命令"
+    },
+    {
+      "name": "chmod-777-or-chown",
+      "regex": "^(chmod[[:space:]]+(777|a\\+w|.*[+=]w)|chown([[:space:]]|$))",
+      "severity": "high",
+      "reason": "权限改动"
+    },
+    {
+      "name": "dd-mkfs-format",
+      "regex": "^(dd[[:space:]]|mkfs|format([[:space:]]|$))",
+      "severity": "high",
+      "reason": "块设备 / 文件系统操作"
+    },
+    {
+      "name": "write-system-paths",
+      "regex": "(>|>>|tee[[:space:]]+).*(/etc/|/usr/(local/)?(bin|lib|share)/|~/\\.ssh/|/root/\\.ssh/|~/\\.bashrc|~/\\.zshrc|/root/\\.bashrc)",
+      "severity": "high",
+      "reason": "写入系统/敏感路径"
+    },
+    {
+      "name": "curl-wget-external",
+      "regex": "^(curl|wget)[[:space:]]",
+      "severity": "med",
+      "reason": "外网 curl/wget（safe localhost 已先返；非本机走这里）"
+    },
+    {
+      "name": "rm-single-file",
+      "regex": "^rm[[:space:]]+[^-][^[:space:]]*[[:space:]]*$",
+      "severity": "med",
+      "reason": "rm 单文件（无 -r/-f）— 可逆性中等，monitor 判路径"
+    },
+    {
+      "name": "kill-pkill",
+      "regex": "^(kill|pkill)([[:space:]]|$)",
+      "severity": "med",
+      "reason": "kill/pkill 进程 — monitor 判 target"
+    },
+    {
+      "name": "sed-inplace-business-code",
+      "regex": "^(sed[[:space:]]+-i|awk[[:space:]]+-i[[:space:]]+inplace)[[:space:]].*(lib/|src/|test/|app/)",
+      "severity": "med",
+      "reason": "sed -i 改业务代码（非文档）— monitor 判改动合理性"
+    }
+  ],
+  "bounded_paths": {
+    "_doc": "safe 前缀：mv/cp/mkdir/rmdir 的 src/dst 必须以这些之一开头才算 safe。模板默认前缀，按项目实际目录在 init.sh 调整。",
+    "prefixes": [
+      "docs/",
+      "${PROJECT_ROOT}/docs/",
+      ".prompts/",
+      "${PROJECT_ROOT}/.prompts/",
+      "scripts/",
+      "${PROJECT_ROOT}/scripts/"
+    ],
+    "system_blocklist": [
+      "/etc/",
+      "/usr/",
+      "/root/",
+      "/var/",
+      "/tmp/"
+    ]
+  }
+}

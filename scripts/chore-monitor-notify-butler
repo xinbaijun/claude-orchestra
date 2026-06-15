@@ -1,0 +1,105 @@
+#!/bin/bash
+# chore-monitor-notify-butler — 推通知到管家 cc (${BUTLER_SESSION})
+#
+# 替代 chore-monitor SOP 原 push 管家 inline bash（mktemp + load-buffer + paste-buffer + Enter）
+# 含节流 + 各 type 对应的节流窗口（60s / 24h / 1h / 6h / 60min）
+#
+# 用法：chore-monitor-notify-butler <type> <session> <message>
+#   type:
+#     danger        — 例外 ① 危险撞框（60s 节流，key=session:danger:<msg-hash>）
+#     idle-72h      — 例外 ② idle > 72h（24h 节流，key=session:idle-72h）
+#     sshfs-1h      — 例外 ③ sshfs 断 > 1h（1h 节流，key=session:sshfs）
+#     cc-crash      — 例外 ④ cc 死了（6h 节流，key=session:cc-crash）
+#     mcp-failed    — 例外 ⑤ MCP failed（60min 节流，key=session:mcp:<server-list>）
+#
+# 输出：stdout 一行
+#   PUSHED        — 真的 paste-buffer + Enter 推了
+#   THROTTLED     — 节流命中没推
+#   NO-BUTLER     — ${BUTLER_SESSION} 不存在
+#
+# 状态文件：$XHM_VAR/chore-monitor/notify.json （JSON map）
+
+set -uo pipefail
+
+
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
+STATE_FILE="${CHORE_MONITOR_NOTIFY_STATE:-$XHM_VAR/chore-monitor/notify.json}"
+BUTLER_TARGET="${BUTLER_TARGET:-${BUTLER_SESSION}}"
+
+DRY_RUN=0
+if [[ "${1:-}" == "--dry-run" ]]; then
+  DRY_RUN=1
+  shift
+fi
+
+if [[ $# -lt 3 ]]; then
+  echo "用法: chore-monitor-notify-butler [--dry-run] <type> <session> <message>" >&2
+  exit 1
+fi
+
+TYPE="$1"
+SESSION="$2"
+MSG="$3"
+
+case "$TYPE" in
+  danger)     WINDOW_SEC=60 ;;
+  idle-72h)   WINDOW_SEC=86400 ;;
+  sshfs-1h)   WINDOW_SEC=3600 ;;
+  cc-crash)   WINDOW_SEC=21600 ;;
+  mcp-failed) WINDOW_SEC=3600 ;;
+  *)
+    echo "NO-BUTLER	unknown-type	$TYPE" >&2
+    exit 0
+    ;;
+esac
+
+# 节流 key —— danger / mcp-failed 含 msg hash 区分不同事件
+MSG_HASH=$(printf '%s' "$MSG" | md5sum | cut -c1-8)
+case "$TYPE" in
+  danger|mcp-failed) THROTTLE_KEY="${SESSION}:${TYPE}:${MSG_HASH}" ;;
+  *)                 THROTTLE_KEY="${SESSION}:${TYPE}" ;;
+esac
+
+NOW=$(date +%s)
+
+# 读节流 state
+LAST_TS=0
+if [[ -f "$STATE_FILE" ]]; then
+  LAST_TS=$(jq -r --arg k "$THROTTLE_KEY" '.[$k] // 0' "$STATE_FILE" 2>/dev/null || echo 0)
+fi
+
+if (( NOW - LAST_TS < WINDOW_SEC )); then
+  echo "THROTTLED	${THROTTLE_KEY}	last_push_${LAST_TS}_age_$((NOW - LAST_TS))s"
+  exit 0
+fi
+
+# 检查 butler 存在
+if ! tmux has-session -t "${BUTLER_TARGET%:*}" 2>/dev/null; then
+  echo "NO-BUTLER	missing-session	${BUTLER_TARGET%:*}"
+  exit 0
+fi
+
+if (( DRY_RUN == 1 )); then
+  echo "DRY-RUN	${THROTTLE_KEY}	would-push"
+  exit 0
+fi
+
+# 真推
+TMPF=$(mktemp $XHM_VAR/chore-monitor/push-XXXXXX.txt)
+printf '%s' "$MSG" > "$TMPF"
+tmux load-buffer "$TMPF"
+rm -f "$TMPF"
+tmux paste-buffer -t "$BUTLER_TARGET"
+sleep 0.5
+tmux send-keys -t "$BUTLER_TARGET" Enter
+
+# 更新 state
+if [[ -f "$STATE_FILE" ]]; then
+  jq --arg k "$THROTTLE_KEY" --argjson ts "$NOW" '.[$k] = $ts' "$STATE_FILE" > "${STATE_FILE}.tmp" \
+    && mv "${STATE_FILE}.tmp" "$STATE_FILE"
+else
+  jq -n --arg k "$THROTTLE_KEY" --argjson ts "$NOW" '{($k): $ts}' > "$STATE_FILE"
+fi
+
+echo "PUSHED	${THROTTLE_KEY}	${NOW}"

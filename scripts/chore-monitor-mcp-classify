@@ -1,0 +1,88 @@
+#!/bin/bash
+# chore-monitor-mcp-classify — MCP failed 完整分类（检测 + mute 判断）
+#
+# 替代 chore-monitor SOP 原 MCP failed mute list 段（~75 行 inline bash 含 case 分支）
+# 内部调 chore-monitor-mcp-detect 拿 server list，结合 session 当前任务做 mute 判断
+#
+# 用法：chore-monitor-mcp-classify <session>
+#
+# 输出：stdout 一行 TAB 分隔
+#   none		— 无 MCP failed
+#   push		<server-list>	worker 该被打扰，task 关键词命中或 unknown
+#   mute		<server-list>	失败的 MCP 跟 worker task 无关，仅 upsert 备注，不 push
+#
+# 状态：纯函数，不修改 board / 不 push（决策返回，调用方落地）
+#
+# 数据源：scripts/data/mcp-mute-rules.json
+
+set -uo pipefail
+
+RULES_FILE="${MCP_MUTE_RULES:-${PROJECT_ROOT}/scripts/data/mcp-mute-rules.json}"
+BOARD_FILE="${BOARD_FILE:-${PROJECT_ROOT}/docs/ai-workflow/session_board.md}"
+
+if [[ $# -lt 1 ]]; then
+  echo "用法: chore-monitor-mcp-classify <session>" >&2
+  exit 1
+fi
+
+SESSION="$1"
+
+# Stage 1: 调 mcp-detect 拿 server list
+SERVER_LIST=$(chore-monitor-mcp-detect "$SESSION" 2>/dev/null || echo "")
+
+if [[ -z "$SERVER_LIST" ]]; then
+  echo "none"
+  exit 0
+fi
+
+# Stage 2: (unknown) 保守不 mute
+if [[ "$SERVER_LIST" == "(unknown)" ]]; then
+  echo "push	(unknown)"
+  exit 0
+fi
+
+# Stage 3: 拿 worker task 字符串（session_board 活跃段第 3 列）
+WORKER_TASK=""
+if [[ -f "$BOARD_FILE" ]]; then
+  WORKER_TASK=$(awk -v s="$SESSION" '
+    /^## 活跃对话/{in_active=1; next}
+    /^## 历史活跃/{in_active=0}
+    in_active && $0 ~ "^\\| \\`" s "\\`" {
+      n = split($0, fields, "|")
+      if (n >= 4) {
+        task = fields[4]
+        gsub(/^[ \t]+|[ \t]+$/, "", task)
+        print task
+        exit
+      }
+    }
+  ' "$BOARD_FILE")
+fi
+
+# Stage 4: mute 判断 —— 任一规则的 mcp_pattern 命中且 task_keywords 不命中 → mute
+MUTE=0
+MATCHED_ANY_RULE=0
+while IFS= read -r -d '' mcp_pattern && IFS= read -r -d '' task_keywords; do
+  if echo "$SERVER_LIST" | grep -qE "$mcp_pattern"; then
+    MATCHED_ANY_RULE=1
+    if [[ -n "$WORKER_TASK" ]] && echo "$WORKER_TASK" | grep -qE "$task_keywords"; then
+      # 关键词命中 = MCP 对 worker 关键 = 必须 push
+      MUTE=0
+    else
+      MUTE=1
+    fi
+    break
+  fi
+done < <(jq -j '.rules[] | "\(.mcp_pattern)\u0000\(.task_keywords)\u0000"' "$RULES_FILE")
+
+# 未知 MCP（没匹配 rules 任一）→ 不 mute（保守 push）
+if (( MATCHED_ANY_RULE == 0 )); then
+  echo "push	${SERVER_LIST}"
+  exit 0
+fi
+
+if (( MUTE == 1 )); then
+  echo "mute	${SERVER_LIST}"
+else
+  echo "push	${SERVER_LIST}"
+fi

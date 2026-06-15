@@ -1,0 +1,84 @@
+#!/bin/bash
+# chore-monitor-step45-freq-calc — ⚠️ 已退役为 no-op
+#
+# 退役原因：本脚本是旧 freq 自适应路径，只对 chore-monitor-tick 输出的 worker 跑，而 tick
+# 的 jq 过滤（$keep）按 target 排除 blanket-yes(L0)+self-autobatch(L1) 只留 chore-monitor(L2)
+# → 只有 L2 worker 能降频，L0/L1 永冻初始 F。且分级信号用 user_age_min（只测"用户最后说话"，
+# 会误降埋头干活的 autonomous worker）。
+#
+# freq 降频/升频改由 daemon 自管（scripts/sentinel-daemon retier_worker），覆盖全
+# trust（L0/L1/L2）、信号源改 jsonl mtime（真活动）、每 tick 1Hz 可逆升回。daemon 是 -F 后缀
+# 的唯一 writer，本脚本若仍写会双写打架 → 改 no-op。
+# 详 docs/server-ops/sentinel-adaptive-freq.md
+#
+# 向后兼容：保留 CLI 签名 + 输出 "RETIRED"，monitor SOP Step 4.5 即使仍调也无副作用。
+
+set -uo pipefail
+echo "RETIRED"   # freq 自适应已移交 daemon retier_worker，本路径不再 set-freq
+exit 0
+
+# ── 以下旧逻辑保留作历史参考，已不执行（上方 exit 0 提前返回）────────────────
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
+if [[ $# -lt 2 ]]; then
+  echo "SKIP_NOENTRY"
+  exit 0
+fi
+
+SESS="$1"
+USER_AGE_MIN="$2"
+
+# 按 user_age 分级（对齐 sentinel TIER_FREQ F1-F4 = 8/30/600/3600s）
+# F0=5s 仅 service worker 用，业务 worker advice 不会落到 F0
+if [[ "$USER_AGE_MIN" -lt 0 ]]; then
+  # 未知 age → 不动
+  echo "SKIP_NOENTRY"
+  exit 0
+elif [[ "$USER_AGE_MIN" -lt 5 ]]; then
+  new_freq=8
+elif [[ "$USER_AGE_MIN" -lt 30 ]]; then
+  new_freq=30
+elif [[ "$USER_AGE_MIN" -lt 240 ]]; then
+  new_freq=600
+else
+  new_freq=3600
+fi
+
+# 查 sentinel list 拿 current_freq
+current_freq=$(sentinel list 2>/dev/null \
+  | awk -F '|' -v s="$SESS" 'index($1, s) > 0 { if (match($0, /freq=([0-9]+)s/, m)) print m[1] }' \
+  | head -1)
+
+if [[ -z "$current_freq" ]]; then
+  echo "SKIP_NOENTRY"
+  exit 0
+fi
+
+if [[ "$new_freq" == "$current_freq" ]]; then
+  echo "SKIP_SAME $current_freq"
+  exit 0
+fi
+
+# Hysteresis check (5 min)
+HYS_FILE=$XHM_VAR/chore-monitor/setfreq.json
+NOW_EPOCH=$(date +%s)
+if [[ -f "$HYS_FILE" ]]; then
+  last_ts=$(jq -r --arg s "$SESS" '.[$s] // 0' "$HYS_FILE" 2>/dev/null)
+  [[ -z "$last_ts" || "$last_ts" == "null" ]] && last_ts=0
+  if (( NOW_EPOCH - last_ts < 300 )); then
+    echo "SKIP_HYSTERESIS"
+    exit 0
+  fi
+fi
+
+# 跨级 + hysteresis 通过 → set
+sentinel set-freq "${SESS}:0" "$new_freq" >/dev/null 2>&1
+
+# 更新 hysteresis json
+if [[ ! -f "$HYS_FILE" ]]; then
+  echo '{}' > "$HYS_FILE"
+fi
+tmp=$(mktemp $XHM_VAR/chore-monitor/setfreq-XXXXXX.json)
+jq --arg s "$SESS" --argjson ts "$NOW_EPOCH" '.[$s] = $ts' "$HYS_FILE" > "$tmp" 2>/dev/null && mv "$tmp" "$HYS_FILE"
+
+echo "SET_FREQ $new_freq"

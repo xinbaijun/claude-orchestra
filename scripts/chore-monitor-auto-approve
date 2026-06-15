@@ -1,0 +1,72 @@
+#!/bin/bash
+# chore-monitor-auto-approve — 自动批完整链路（safe 已分类后调）
+#
+# 替代 chore-monitor SOP Step 4 "✅ 安全 → 自动批 + log" 段
+# （包 pre-batch-verify + send-keys + audit log + board upsert 一条龙）
+#
+# 用法：chore-monitor-auto-approve <session> <cmd-summary>
+#   <session>     worker 撞框的 session 名
+#   <cmd-summary> 框里命令的短描述（用于 audit log 显示）
+#
+# 行为：
+#   1. 调 chore-monitor-pre-batch-verify
+#      - FRAME-GONE → log + skip
+#      - OK → 继续（focus 状态记在 audit reason，不影响决策）
+#   2. tmux send-keys Enter → worker auto-batch
+#   3. chore-monitor-log ✅ 记一条（含 attach state）
+#   4. chore-monitor-board-upsert 撞框列加一条
+#
+# 输出：stdout 一行
+#   APPROVED      <session>   sent-Enter
+#   SKIPPED-GONE  <session>   frame-already-gone
+#
+# 注：上游 chore-monitor cc 必须已经用 chore-monitor-classify-cmd 判过 safe，本脚本不重判。
+
+set -uo pipefail
+
+if [[ $# -lt 2 ]]; then
+  echo "用法: chore-monitor-auto-approve <session> <cmd-summary>" >&2
+  exit 1
+fi
+
+SESSION="$1"
+CMD_SUMMARY="$2"
+
+# Stage 1: pre-batch-verify
+VERIFY=$(chore-monitor-pre-batch-verify "$SESSION" 2>/dev/null || echo "")
+VERDICT=$(echo "$VERIFY" | cut -f1)
+ATTACH_STATE=$(echo "$VERIFY" | cut -f2)
+
+case "$VERDICT" in
+  FRAME-GONE)
+    chore-monitor-log "⏭️" "$SESSION" "二次 verify 框已消失（用户/管家刚批），跳过 \"${CMD_SUMMARY}\""
+    echo "SKIPPED-GONE	${SESSION}	frame-already-gone"
+    exit 0
+    ;;
+  OK)
+    ;;
+  *)
+    echo "SKIPPED-GONE	${SESSION}	verify-failed:${VERDICT}"
+    exit 0
+    ;;
+esac
+
+# Stage 2: send Enter
+# normalize SESSION → TARGET。daemon 通知传 SESSION 可能已是 `name:0` 形式，
+# 直接拼 `${SESSION}:0` 会变成 `name:0:0` → tmux "can't find window" → Enter 没送达 → worker 卡在权限框。
+# 含 `:` 用作全限定 target，否则补 `:0`（默认 window 0）。SESSION 本身不动，log / board upsert 仍用原值。
+if [[ "$SESSION" == *:* ]]; then
+  TARGET="$SESSION"
+else
+  TARGET="${SESSION}:0"
+fi
+tmux send-keys -t "$TARGET" Enter
+
+# Stage 3: audit log（attach 状态写在 reason 末段方便日后审计）
+chore-monitor-log "✅" "$SESSION" "撞框 \"${CMD_SUMMARY}\" auto-batch Enter [${ATTACH_STATE}]"
+
+# Stage 4: board upsert 撞框字段
+HHMM=$(date '+%H:%M')
+chore-monitor-board-upsert "$SESSION" "frame=${HHMM}(已批)" >/dev/null 2>&1 || true
+
+echo "APPROVED	${SESSION}	sent-Enter"

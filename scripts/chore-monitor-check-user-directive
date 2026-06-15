@@ -1,0 +1,148 @@
+#!/bin/bash
+# chore-monitor-check-user-directive — 看 jsonl 里用户最近原话是否授权当前命令
+#
+# 缘起：worker 撞 rm <file> 被误推 butler。用户在对话内已明示「那个脚本去掉」+ target
+# basename 匹配，但 monitor 路由只看 (trust × verdict) 没看对话上下文 → 浪费 butler
+# 注意力 + 用户多答一次。
+#
+# 用法：chore-monitor-check-user-directive <session> "<cmd>"
+#
+# 数据源：cc jsonl（不是 tmux pane scrollback）
+#   - cc 2.x pane 提交即清 user 输入，scrollback 抓不到
+#   - jsonl 在 ${JSONL_DIR}/<sessionId>.jsonl
+#   - Path A：tmux pane_pid → pgrep claude → sessions/<cc_pid>.json sessionId
+#   - Path B 兜底：grep "Session renamed to: <sess>" 反查最新 jsonl
+#
+# 内部：
+#   1. 解析 session → jsonl 路径
+#   2. tail jsonl + jq 提取最后 N 条真人 user 输入（过滤 toolUseResult / isCompactSummary）
+#   3. 抽 cmd 第一个 / 开头路径或扩展名 token 作为 target
+#   4. 命中 = 强删/去掉关键词 + target basename / 全路径在原话出现
+#
+# 输出：stdout 一行 TAB 3 列
+#   MATCH      <截短用户原话 80 字>   <命中关键词>
+#   NO-MATCH   -                       <原因>
+#
+# exit 0 统一（verdict 看 stdout 列 1）。
+#
+# 护栏：
+#   - 仅单 target 命令生效（rm/Edit/Write 单文件路径）；rm -r / glob 不走
+#   - 用户原话措辞模糊（"调整下" / "看着办"）不算 directive（关键词清单卡死）
+#   - 命中后 audit log 必须显示截短原话，事后误判可追溯
+
+set -uo pipefail
+
+JSONL_DIR="${JSONL_DIR}"
+SESSIONS_DIR="$HOME/.claude/sessions"
+MAX_USER_MSGS=5  # 抓最后 5 条真人 user 输入（覆盖最近几屏对话）
+
+if [[ $# -lt 2 ]]; then
+  echo "用法: chore-monitor-check-user-directive <session> \"<cmd>\"" >&2
+  exit 1
+fi
+
+SESSION="$1"
+CMD="$2"
+
+emit() {
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3"
+  exit 0
+}
+
+# 拒 -r / -rf / glob 等批量风险（不走 directive 路径，让原路由兜底）
+if [[ "$CMD" =~ (^|[[:space:]])-r([[:space:]]|f|$) ]] || [[ "$CMD" =~ [[:space:]]\*([[:space:]]|$) ]] || [[ "$CMD" =~ [[:space:]]-rf([[:space:]]|$) ]]; then
+  emit "NO-MATCH" "-" "batch-or-recursive-cmd-skipped"
+fi
+
+# 抽 cmd target —— 找第一个绝对路径或带扩展名 token
+TARGET=""
+# shellcheck disable=SC2086
+for tok in $CMD; do
+  if [[ "$tok" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+    TARGET="$tok"
+    break
+  fi
+  if [[ "$tok" =~ ^[a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+$ ]] && [[ "$tok" != *"="* ]]; then
+    TARGET="$tok"
+    break
+  fi
+done
+
+if [[ -z "$TARGET" ]]; then
+  emit "NO-MATCH" "-" "no-target-path-in-cmd"
+fi
+
+TARGET_BASE=$(basename "$TARGET")
+# 太短的 basename 容易误命中（如 "x"），最少 3 字符
+if (( ${#TARGET_BASE} < 3 )); then
+  emit "NO-MATCH" "-" "target-basename-too-short"
+fi
+
+# ========== 解析 session → jsonl 路径 ==========
+JSONL=""
+
+# Path A: tmux pane_pid → cc_pid → sessions/<pid>.json sessionId
+PANE_PID=$(tmux list-panes -t "$SESSION" -F '#{pane_pid}' 2>/dev/null | head -1)
+if [[ -n "$PANE_PID" ]]; then
+  CC_PID=$(pgrep -P "$PANE_PID" claude 2>/dev/null | head -1)
+  if [[ -n "$CC_PID" && -f "$SESSIONS_DIR/${CC_PID}.json" ]]; then
+    SID=$(grep -oE '"sessionId":"[0-9a-f-]+"' "$SESSIONS_DIR/${CC_PID}.json" | head -1 | cut -d'"' -f4)
+    if [[ -n "$SID" && -f "$JSONL_DIR/${SID}.jsonl" ]]; then
+      JSONL="$JSONL_DIR/${SID}.jsonl"
+    fi
+  fi
+fi
+
+# Path B 兜底: grep "Session renamed to: <sess>" 反查最新 jsonl
+if [[ -z "$JSONL" ]]; then
+  MATCHES=$(grep -lF "<local-command-stdout>Session renamed to: $SESSION</local-command-stdout>" \
+            "$JSONL_DIR"/*.jsonl 2>/dev/null || true)
+  if [[ -n "$MATCHES" ]]; then
+    JSONL=$(echo "$MATCHES" | xargs ls -t 2>/dev/null | head -1)
+  fi
+fi
+
+if [[ -z "$JSONL" || ! -f "$JSONL" ]]; then
+  emit "NO-MATCH" "-" "jsonl-not-resolved"
+fi
+
+# ========== 抽最近 N 条真人 user 输入 ==========
+# 过滤：toolUseResult==null（非 tool 结果） + isCompactSummary!=true + isSidechain!=true
+# 内容：string 直取；array 取 .[0].text（文本块）
+# 扫描窗口 2000 行：worker 一轮工具调用密集时 200/500 行内可能 0 条人话（实测）
+USER_MSGS=$(tail -2000 "$JSONL" 2>/dev/null | jq -r '
+  select(.type == "user"
+    and .toolUseResult == null
+    and .isCompactSummary != true
+    and .isSidechain != true
+    and .isMeta != true)
+  | .message.content
+  | if type == "string" then .
+    elif type == "array" then (.[0].text // .[0].content // empty)
+    else empty
+    end
+  | gsub("\n"; " ")
+' 2>/dev/null | tail -"$MAX_USER_MSGS")
+
+if [[ -z "$USER_MSGS" ]]; then
+  emit "NO-MATCH" "-" "no-user-msgs-in-jsonl"
+fi
+
+# 强删/去掉/移除关键词清单（中英混排；措辞必须明确，模糊词如 "调整 / 看着办" 排除）
+DELETE_KEYWORDS='去掉|删除|删了|删掉|移除|干掉|拿掉|不要了|不用了|去除|清掉|清除|drop|delete|remove'
+
+# 逐条用户原话扫描
+while IFS= read -r msg; do
+  [[ -z "$msg" ]] && continue
+  # 关键词命中？
+  if echo "$msg" | grep -qiE "$DELETE_KEYWORDS"; then
+    # target basename 或 全路径在原话里出现？
+    if echo "$msg" | grep -qF "$TARGET_BASE" || echo "$msg" | grep -qF "$TARGET"; then
+      TRUNC=$(echo "$msg" | cut -c1-80)
+      KW=$(echo "$msg" | grep -oiE "$DELETE_KEYWORDS" | head -1)
+      emit "MATCH" "$TRUNC" "$KW"
+    fi
+  fi
+done <<< "$USER_MSGS"
+
+emit "NO-MATCH" "-" "no-directive-keyword-or-target-match"

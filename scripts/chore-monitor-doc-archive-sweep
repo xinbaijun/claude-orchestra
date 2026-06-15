@@ -1,0 +1,150 @@
+#!/bin/bash
+# chore-monitor-doc-archive-sweep — 按尺寸把状态文档的「闭项段」机械归档到 docs/_archive/
+#
+# 背景：pending_questions.md / pending_tests.md 这类"开/闭条目队列"，闭项
+# （已解决 Q / 已测 test）堆在 live 文件里 → 越读越贵、越编辑越慢。本脚本由 monitor
+# tick 调用，把闭项段超过阈值的部分整体切到 docs/_archive/<doc>/，live 只留 scaffold
+# （段标题 + 格式注释）+ 指针。**纯机械，零 LLM 判断** —— 键在显式标记：
+#   - 闭项段标题（## 解决记录 / ## 已测）
+#   - 段内 `- [x]` 条目（谁解决谁打 [x]，本脚本只搬不判断"解决没"）
+#
+# 为啥这么设计：
+#   - 阈值即节流——闭项段没超阈值时秒级 SKIP，每 tick 调零负担，不用额外 throttle
+#   - 闭项段是"全闭"语义，触发即整段归档（不保留 recent N，简单）；live 留指针可回溯
+#   - lock + 原子 mv 防与 worker /收工 append 撞
+#
+# 用法：
+#   chore-monitor-doc-archive-sweep              # 实跑（monitor tick 调）
+#   chore-monitor-doc-archive-sweep --dry-run    # 只报会归档啥，不动文件
+#
+# 可调（env）：
+#   DOC_ARCHIVE_THRESHOLD=120   # 闭项段 item-body 超这么多行才扫（默认 120）
+#   XHM_AIWF=<dir>              # 覆盖 docs/ai-workflow 路径（测试用 fixture）
+#   XHM_ARCH=<dir>             # 覆盖 docs/_archive 路径（测试用 fixture）
+#
+# 配置表（新增受管文档在此加一行）：doc|闭项段标题|归档子目录
+#
+# Exit codes: 0 正常（含全 SKIP）；1 参数错；其它非致命继续下一个 doc
+
+set -uo pipefail
+
+DRY_RUN=0
+NO_COMMIT=0
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --dry-run)   DRY_RUN=1; shift ;;
+    --no-commit) NO_COMMIT=1; shift ;;
+    -h|--help)   sed -n '2,34p' "$0"; exit 0 ;;
+    *) echo "❌ 未知参数: $1（接受 --dry-run / --no-commit）" >&2; exit 1 ;;
+  esac
+done
+
+REPO=${PROJECT_ROOT}
+AIWF="${XHM_AIWF:-$REPO/docs/ai-workflow}"
+ARCH="${XHM_ARCH:-$REPO/docs/_archive}"
+THRESHOLD="${DOC_ARCHIVE_THRESHOLD:-120}"
+NOW=$(date '+%Y-%m-%d %H:%M')
+STAMP=$(date '+%Y-%m-%d_%H%M%S')
+AUDIT="$REPO/var/audit/doc-archive-sweep.log"
+
+CONFIGS=(
+  "pending_questions.md|## 解决记录|pending_questions"
+  "pending_tests.md|## 已测|pending_tests"
+)
+
+# lock（防与 worker /收工 append 撞）；拿不到锁说明另一个在跑，跳过
+LOCK=/tmp/doc-archive-sweep.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+  echo "⚠️ 另一个 sweep 在跑（$LOCK 存在），本次跳过"
+  exit 0
+fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+archived_any=0
+
+for cfg in "${CONFIGS[@]}"; do
+  IFS='|' read -r doc header subdir <<< "$cfg"
+  f="$AIWF/$doc"
+  [[ -f "$f" ]] || { echo "SKIP $doc：文件不存在 ($f)"; continue; }
+
+  n=$(wc -l < "$f")
+  # 闭项段起始行
+  sec=$(awk -v h="$header" '$0==h{print NR; exit}' "$f")
+  [[ -n "$sec" ]] || { echo "SKIP $doc：无「$header」段"; continue; }
+  # 闭项段结束行 = 下一个 ## 标题前一行，否则 EOF（鲁棒：闭项段不一定在文件末尾）
+  sec_end=$(awk -v s="$sec" 'NR>s && /^## /{print NR-1; exit}' "$f")
+  [[ -n "$sec_end" ]] || sec_end=$n
+  # 段内第一个真 - [x] 条目行 + 条目数（comment-aware：跳过 <!-- --> 格式示例里的 - [x]）
+  read -r first cnt < <(awk -v s="$sec" -v e="$sec_end" '
+    NR<s { next } NR>e { exit }
+    {
+      if (incomment) { if ($0 ~ /-->/) incomment=0; next }
+      if ($0 ~ /<!--/ && $0 !~ /-->/) { incomment=1; next }   # 多行注释开
+      if ($0 ~ /<!--/ && $0 ~ /-->/) { next }                 # 单行注释
+      if ($0 ~ /^- \[x\]/) { if (!f) f=NR; c++ }
+    }
+    END { print (f?f:0), c+0 }
+  ' "$f")
+  if [[ -z "${first:-}" || "$first" == "0" ]]; then
+    echo "SKIP $doc：「$header」段无真 - [x] 条目（注释里的格式示例不算）"; continue
+  fi
+
+  body=$(( sec_end - first + 1 ))
+
+  if (( body <= THRESHOLD )); then
+    echo "SKIP $doc：「$header」item-body $body 行（$cnt 条）≤ 阈值 $THRESHOLD"
+    continue
+  fi
+
+  archfile="$ARCH/$subdir/${STAMP}-archive.md"
+  if (( DRY_RUN )); then
+    echo "WOULD-ARCHIVE $doc：「$header」$cnt 条 / $body 行 > 阈值 $THRESHOLD → $archfile（live 重置为 scaffold + 指针）"
+    archived_any=1
+    continue
+  fi
+
+  mkdir -p "$ARCH/$subdir"
+  # 写归档：元数据头 + 闭项原文（first..sec_end）
+  {
+    echo "# ${doc%.md} 闭项归档 — $NOW"
+    echo ""
+    echo "> 来源：\`docs/ai-workflow/$doc\` 的「$header」段。"
+    echo "> 触发：chore-monitor-doc-archive-sweep 按尺寸自动归档（item-body $body 行 > 阈值 $THRESHOLD），共 $cnt 条。纯机械搬运，键在 \`- [x]\` 标记。"
+    echo ""
+    echo "---"
+    echo ""
+    sed -n "${first},${sec_end}p" "$f"
+  } > "$archfile"
+
+  # 重置 live：scaffold(1..first-1) + 指针 + 闭项段之后的内容(sec_end+1..n，鲁棒保留)
+  {
+    sed -n "1,$((first-1))p" "$f"
+    echo "<!-- 更早 $cnt 条闭项已归档至 docs/_archive/$subdir/${STAMP}-archive.md（$NOW，chore-monitor-doc-archive-sweep 按尺寸自动） -->"
+    echo ""
+    if (( sec_end < n )); then
+      sed -n "$((sec_end+1)),${n}p" "$f"
+    fi
+  } > "$f.sweep.tmp"
+  mv "$f.sweep.tmp" "$f"
+
+  echo "ARCHIVED $doc：「$header」$cnt 条 / $body 行 → $archfile；live 重置为 scaffold"
+  mkdir -p "$(dirname "$AUDIT")" 2>/dev/null
+  echo "$NOW ARCHIVED $doc $cnt 条/$body 行 → $archfile" >> "$AUDIT" 2>/dev/null || true
+  archived_any=1
+
+  # 自提交（housekeeping 自包含 diff：新归档文件 + live 收缩）。仅在真实 repo 路径
+  # 下提交；fixture/override（XHM_AIWF 非默认）或 --no-commit 时跳过。归档已落盘，
+  # commit 失败不致命。这是 monitor 唯一会落 commit 的地方——自包含归档非业务 commit。
+  if (( NO_COMMIT == 0 )) && [[ "$AIWF" == "$REPO/docs/ai-workflow" ]] && command -v ${GIT_WRAPPER} >/dev/null 2>&1; then
+    rel_arch="docs/_archive/$subdir/${STAMP}-archive.md"
+    rel_live="docs/ai-workflow/$doc"
+    if ( cd "$REPO" && ${GIT_WRAPPER} add-commit "$rel_arch" "$rel_live" -m "chore(workflow): $doc 闭项段按尺寸归档 $cnt 条 → $subdir/${STAMP}-archive.md（doc-archive-sweep）" ) 2>&1 | sed 's/^/   /'; then
+      echo "   ✅ 归档已自 commit"
+    else
+      echo "   ⚠️ 自 commit 失败（归档已落盘，需手动 commit $rel_arch + $rel_live）" >&2
+    fi
+  fi
+done
+
+(( archived_any == 0 )) && echo "（本次无文档触发归档）"
+exit 0

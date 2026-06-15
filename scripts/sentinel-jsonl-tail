@@ -1,0 +1,69 @@
+#!/bin/bash
+# sentinel-jsonl-tail — 反查 worker jsonl 末尾最新一条 user 文本 + 最新一条 assistant 文本
+#
+# 给 daemon write_context 用：拿 jsonl path → 输出 last_user / last_assistant 两段文本到 stdout（NUL 分隔）
+# 不输出 JSON，避免再 jq 一次。截到 ~300 字。
+#
+# 用法：
+#   sentinel-jsonl-tail <jsonl_path>
+#
+# stdout 格式（两段，\x1f 分隔）：
+#   <last_user_msg>\x1f<last_assistant_intent>
+#
+# 找不到 / 文件不存在 → 空字符串 + 分隔符（仍出一个分隔符让调用方好解析）。
+
+set -uo pipefail
+
+JSONL="${1:-}"
+MAX_CHARS=300
+
+if [[ -z "$JSONL" || ! -f "$JSONL" ]]; then
+  printf "\x1f"
+  exit 0
+fi
+
+# last user text（type=user 且 message.content[].type=text；string content 也算）
+# 过滤 cc 注入的 system event（task-notification / system-reminder /
+# local-command-stdout / command-name / command-message / command-args）
+# 这些 XML 包裹是 system inject 不是真用户输入，原版把 `</task-notification>`
+# 当 last_user 误导 LLM-JUDGE。
+# 规则：text 整段（trim 后）以 `<tag>` / `</tag>` 这类 XML 标签开/闭头算 system inject 跳过
+LAST_USER=$(tail -n 300 "$JSONL" 2>/dev/null \
+  | grep '"type":"user"' \
+  | jq -r '
+    if (.message.content // null) | type == "string" then .message.content
+    else
+      (.message.content // [])
+      | map(select(.type == "text") | .text)
+      | join(" ")
+    end' 2>/dev/null \
+  | awk 'NF' \
+  | grep -vE '^[[:space:]]*</?[a-z][a-z0-9-]+>' \
+  | tail -n 1 \
+  | head -c "$MAX_CHARS")
+
+# last assistant：优先纯文本（assistant 真正"说了啥"），无文本才退到 tool_use 摘要
+# 原版 join(text + [ToolName])，没文本时只输出 `[Bash]` / `[Read]` 占位
+# → LLM-JUDGE 拿这个判 worker 在干啥几乎零增量。
+# 新规：先扫 text 块，有就只取 text；text 全空再退到 tool_use 名字 join。
+LAST_ASST=$(tail -n 300 "$JSONL" 2>/dev/null \
+  | grep '"type":"assistant"' \
+  | jq -r '
+    if (.message.content // null) | type == "string" then .message.content
+    else
+      ((.message.content // [])
+       | map(select(.type == "text" and ((.text // "") | length) > 0) | .text)
+       | join(" ")
+      ) as $text
+      | if ($text | length) > 0 then $text
+        else
+          (.message.content // [])
+          | map(select(.type == "tool_use") | "[" + (.name // "?") + "]")
+          | join(" ")
+        end
+    end' 2>/dev/null \
+  | awk 'NF' \
+  | tail -n 1 \
+  | head -c "$MAX_CHARS")
+
+printf '%s\x1f%s' "$LAST_USER" "$LAST_ASST"

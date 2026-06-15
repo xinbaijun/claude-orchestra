@@ -1,0 +1,165 @@
+#!/bin/bash
+# chore-monitor-tick — chore-monitor 周期巡视轻量工具
+#
+# 给 chore-monitor cc /monitor 用。比 peek 轻：只输出 monitor 工作流要的字段，
+# JSON 一次出，cc 拿到 jq 分发 Step 2/3/4/4.5。peek 留给管家，不动。
+#
+# 默认读 sentinel-daemon 写的 $XHM_VAR/sentinel/state.json
+# （daemon 后台 1Hz scrape 顺手 dump 状态），不再 cc 跑 /monitor 时重 scrape。
+# watchlist.json 已废，scrape fallback 删（旧路径靠 watchlist.json 不再可用）。
+# state.json stale / 缺 → 直接 emit 空 workers + source="stale"，监督端看到信号自己处理。
+#
+# 用法：chore-monitor-tick [--include-self] [--no-history]
+#   --include-self   把 blanket-yes 目标（service worker）也列出来
+#                    （默认不列，常规巡视不需要看自己 / 兄弟 service worker）
+#   --no-history     不挂 workers[].history 时序段（嫌输出大时用）
+#
+# Env vars：
+#   HIST_LOOKBACK=200             tail 最近 N 行 history（cover 多 worker 5-30s × 几分钟）
+#   HIST_KEEP_PER_SESSION=5       每 session 挂最近 N 个数据点到 workers[].history
+#
+# 数据源：
+#   $XHM_VAR/sentinel/state.json     — sentinel-daemon 写当下快照（in-place rewrite）
+#   $XHM_VAR/sentinel/history.jsonl  — sentinel-daemon append 时序（rotate 10MB）
+#   scan_freq_advice             — 仍由 tick 算（纯函数 user_age_min → freq 建议）
+#
+# 输出：stdout 单行 JSON
+#   {
+#     "timestamp": "YYYY-MM-DD HH:MM",
+#     "source": "state" | "scrape",
+#     "workers": [
+#       { session / target / trust_level / scan_freq_sec / tmux_alive /
+#         jsonl / commit / user_age_min / frame_present / frame_kind /
+#         focus_here / session_active_win / mcp_failed / scan_freq_advice /
+#         history: [ {ts, frame_kind, frame_present, focus_here,
+#                     user_age_min, mcp_failed, tmux_alive}, ... ] },
+#       ...
+#     ]
+#   }
+
+set -uo pipefail
+
+
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+mkdir -p "$XHM_VAR/sentinel" "$XHM_VAR/chore-monitor" 2>/dev/null
+STATE=$XHM_VAR/sentinel/state.json
+HISTORY=$XHM_VAR/sentinel/history.jsonl
+STATE_MAX_AGE=60        # state.json mtime 超 N 秒视为 stale，emit source="stale"
+HIST_LOOKBACK=${HIST_LOOKBACK:-200}            # tail 最近 N 行 history（覆盖大多 worker 5-30s freq × 5 min）
+HIST_KEEP_PER_SESSION=${HIST_KEEP_PER_SESSION:-5}  # 每 session 挂最近 N 个数据点
+
+INCLUDE_SELF=0
+WITH_HISTORY=1
+
+while (( $# > 0 )); do
+  case "$1" in
+    --include-self) INCLUDE_SELF=1; shift ;;
+    --no-history) WITH_HISTORY=0; shift ;;
+    --scrape) echo "⚠️ --scrape 已废（watchlist.json 删），忽略" >&2; shift ;;
+    -h|--help)
+      grep -E '^#' "$0" | sed 's/^# \?//'
+      exit 0
+      ;;
+    *) shift ;;
+  esac
+done
+
+# ── 纯函数：scan_freq_advice（user_age 5 档，参 step45）──
+# 档位对齐 sentinel TIER_FREQ（F1=8/F2=30/F3=600/F4=3600）
+# F0=5s 仅 service worker 用（step45/tick 已排除自己 + service worker），不出现在 advice
+freq_advice() {
+  local age="$1"
+  if (( age < 0 ));        then echo 8
+  elif (( age < 5 ));      then echo 8
+  elif (( age < 30 ));     then echo 30
+  elif (( age < 240 ));    then echo 600
+  else                          echo 3600
+  fi
+}
+
+# ── state path: 读 state.json + 补 scan_freq_advice + reshape ──
+emit_from_state() {
+  local state_age now_epoch state_mtime
+  if [[ ! -f "$STATE" ]]; then
+    return 1
+  fi
+  now_epoch=$(date +%s)
+  state_mtime=$(stat -c %Y "$STATE" 2>/dev/null || echo 0)
+  state_age=$(( now_epoch - state_mtime ))
+  if (( state_age > STATE_MAX_AGE )); then
+    return 1
+  fi
+
+  local TS
+  TS=$(date '+%Y-%m-%d %H:%M')
+
+  # ── 拉 history.jsonl 最近 N 行 → per-session map（最近 K 个数据点）
+  local HIST_JSON='{}'
+  if (( WITH_HISTORY == 1 )) && [[ -f "$HISTORY" ]]; then
+    HIST_JSON=$(tail -n "$HIST_LOOKBACK" "$HISTORY" 2>/dev/null \
+      | jq -cs --argjson keep "$HIST_KEEP_PER_SESSION" '
+          map(.timestamp as $ts | .workers[] | {ts: $ts} + .)
+          | group_by(.session)
+          | map({
+              (.[0].session): (
+                sort_by(.ts) | .[(-$keep):] | map({
+                  ts, frame_kind, frame_present, focus_here,
+                  user_age_min, mcp_failed, tmux_alive
+                })
+              )
+            })
+          | add // {}
+        ' 2>/dev/null || echo '{}')
+    [[ -z "$HIST_JSON" ]] && HIST_JSON='{}'
+  fi
+
+  jq -c --arg ts "$TS" --argjson include_self "$INCLUDE_SELF" \
+        --argjson hist "$HIST_JSON" --argjson now_epoch "$now_epoch" '
+    def freq_advice($age):
+      if $age < 0 then 20
+      elif $age < 5 then 20
+      elif $age < 30 then 60
+      elif $age < 240 then 600
+      elif $age < 1440 then 3600
+      else 18000 end;
+    {
+      timestamp: $ts,
+      source: "state",
+      workers: [
+        .workers[] |
+        (if $include_self == 1 then true
+         else (.target != "self-autobatch" and .target != "blanket-yes") end) as $keep |
+        select($keep) |
+        . as $w |
+        {
+          session, target, trust_level, scan_freq_sec, tmux_alive,
+          jsonl, commit, user_age_min,
+          frame_present, frame_kind,
+          focus_here, session_active_win,
+          mcp_failed,
+          scan_freq_advice: freq_advice(.user_age_min),
+          # cc context token：daemon 抓的 cc footer token + 按 now 算新鲜度
+          # token_field = monitor Step 4 直接喂 board-upsert 的预格式串（非空才喂）
+          # 例：「824k」(本 tick 新鲜) / 「824k(3m)」(3 分钟前抓的，保留上次值)
+          ctx_token_k: (.ctx_token_k // null),
+          token_field: (
+            if (.ctx_token_k // null) == null then ""
+            else ((.ctx_token_k | floor | tostring) + "k"
+                  + (((($now_epoch) - (.ctx_token_ts // 0)) / 60 | floor) as $age
+                     | if $age <= 0 then "" else "(" + ($age | tostring) + "m)" end))
+            end),
+          history: ($hist[$w.session] // [])
+        }
+      ]
+    }
+  ' "$STATE" 2>/dev/null
+  return $?
+}
+
+# ── 主入口：state path → state stale 时 emit 空 ──
+# watchlist.json 已废，scrape fallback 拆除。state 不可用时调用方靠 source 字段判断。
+if emit_from_state; then
+  exit 0
+fi
+printf '{"timestamp":"%s","source":"stale","workers":[],"note":"sentinel-daemon state.json missing or older than %ss; daemon likely down"}\n' \
+  "$(date '+%Y-%m-%d %H:%M')" "$STATE_MAX_AGE"

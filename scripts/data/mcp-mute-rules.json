@@ -1,0 +1,20 @@
+{
+  "_meta": {
+    "version": "2026-06-04",
+    "spec": "MCP failed mute 判断规则 — task 关键词决定 MCP 是否对该 worker 关键",
+    "consumer": "scripts/chore-monitor-mcp-classify",
+    "_howto": "每条 rule = 一个 MCP server（mcp_pattern 正则匹配 server 名）+ 该 MCP 对哪类 task 关键（task_keywords 正则）。worker task 不含关键词 → 这个 MCP failed 对它无所谓 → mute（仅记备注，不打扰）。按项目实际接的 MCP server 增删 rule。"
+  },
+  "rules": [
+    {
+      "mcp_pattern": "example-doc-mcp",
+      "task_keywords": "doc|wiki|design|spec",
+      "_note": "示例：命中 example-doc-mcp + worker task 不含关键词 → mute"
+    }
+  ],
+  "_保守原则": [
+    "(unknown) failed → 不 mute（push）",
+    "未知 MCP（不在 rules 里）→ 不 mute（push）",
+    "mute 命中后仍 upsert 备注列（管家肉眼可见），不推 push 通道"
+  ]
+}

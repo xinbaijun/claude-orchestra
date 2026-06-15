@@ -1,0 +1,124 @@
+#!/bin/bash
+# chore-monitor-classify-cmd — 把 worker 撞框命令分类成 safe / danger / uncertain
+#
+# 替代 chore-monitor SOP 原 inline bash safe/danger 清单（~100 行）
+#
+# 用法：chore-monitor-classify-cmd "<cmd>"
+#
+# 输出：stdout 一行 TAB 分隔 3 列
+#   <verdict>\t<rule-name>\t<reason>
+#   verdict: safe | med-danger | high-danger | uncertain
+#
+# exit 0 统一（verdict 看 stdout 列 1）
+#
+# 决策顺序：
+#   1. safe_simple 命中 → safe
+#   2. danger_simple 命中 → med-danger / high-danger（根据 rule 的 severity 字段）
+#   3. mv/cp/mkdir/rmdir 复杂规则 → safe / uncertain
+#   4. 兜底 → uncertain
+#
+# 数据源：scripts/data/safe-cmd-rules.json（jq 解析）
+#   注：JSON 里 bounded_paths.prefixes / 部分 regex 含 ${PROJECT_ROOT} / ${GIT_WRAPPER}
+#       占位，由 init.sh sed 替换成本项目真实值，本脚本运行时已是字面量。
+#
+# 单测：scripts/test/chore-monitor-classify-cmd.test.sh（50+ case）
+
+set -uo pipefail
+
+RULES_FILE="${RULES_FILE:-${PROJECT_ROOT}/scripts/data/safe-cmd-rules.json}"
+
+if [[ $# -lt 1 ]]; then
+  echo "用法: chore-monitor-classify-cmd \"<cmd>\"" >&2
+  exit 1
+fi
+
+CMD="$1"
+
+if [[ ! -f "$RULES_FILE" ]]; then
+  echo "uncertain	missing-rules-file	规则文件不存在: $RULES_FILE"
+  exit 0
+fi
+
+emit() {
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3"
+  exit 0
+}
+
+# NUL-delimited 读 jq 输出，避免 @tsv 转义反斜杠破 regex
+read_safe_rules() {
+  jq -j '.safe_simple[] | "\(.name)\u0000\(.regex)\u0000\(.reason)\u0000"' "$RULES_FILE"
+}
+read_danger_rules() {
+  jq -j '.danger_simple[] | "\(.name)\u0000\(.regex)\u0000\(.severity // "high")\u0000\(.reason)\u0000"' "$RULES_FILE"
+}
+
+# ── Stage 1: safe_simple ────────────────────────────────────────
+while IFS= read -r -d '' name && IFS= read -r -d '' regex && IFS= read -r -d '' reason; do
+  if [[ "$CMD" =~ $regex ]]; then
+    emit "safe" "$name" "$reason"
+  fi
+done < <(read_safe_rules)
+
+# ── Stage 2: danger_simple（severity 路由 high/med）─────────────
+while IFS= read -r -d '' name && IFS= read -r -d '' regex && IFS= read -r -d '' severity && IFS= read -r -d '' reason; do
+  if [[ "$CMD" =~ $regex ]]; then
+    emit "${severity}-danger" "$name" "$reason"
+  fi
+done < <(read_danger_rules)
+
+# ── Stage 3: mv/cp 复杂规则（bounded paths）─────────────────────
+# 单源单目标，src 和 dst 都在 bounded prefixes，都不含 system block / .. / wildcard
+classify_mv_cp() {
+  local src dst
+  if [[ "$CMD" =~ ^(mv|cp)[[:space:]]+\"([^\"]+)\"[[:space:]]+\"([^\"]+)\"[[:space:]]*$ ]]; then
+    src="${BASH_REMATCH[2]}"
+    dst="${BASH_REMATCH[3]}"
+  elif [[ "$CMD" =~ ^(mv|cp)[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]]; then
+    src="${BASH_REMATCH[2]}"
+    dst="${BASH_REMATCH[3]}"
+  else
+    return 1
+  fi
+
+  if [[ "$src $dst" =~ (/etc/|/usr/|/root/|/var/|/tmp/|\.\.) ]]; then
+    emit "uncertain" "mv-cp-system-or-traversal" "src/dst 含系统路径 / path traversal"
+  fi
+  if [[ "$src $dst" =~ [\*\?\[] ]]; then
+    emit "uncertain" "mv-cp-wildcard" "mv/cp wildcard 批量风险"
+  fi
+
+  local prefix_re
+  prefix_re=$(jq -r '.bounded_paths.prefixes | map("^" + (. | gsub("\\."; "\\.")) ) | join("|")' "$RULES_FILE")
+
+  if [[ "$src" =~ $prefix_re ]] && [[ "$dst" =~ $prefix_re ]]; then
+    emit "safe" "mv-cp-bounded" "mv/cp 在受限项目目录内"
+  fi
+  return 1
+}
+classify_mv_cp
+
+# ── Stage 4: mkdir / rmdir ───────────────────────────────────────
+classify_mkdir_rmdir() {
+  local target
+  if [[ "$CMD" =~ ^mkdir[[:space:]]+(-p[[:space:]]+)?([^[:space:]]+)[[:space:]]*$ ]]; then
+    target="${BASH_REMATCH[2]}"
+  elif [[ "$CMD" =~ ^rmdir[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]]; then
+    target="${BASH_REMATCH[1]}"
+  else
+    return 1
+  fi
+
+  if [[ "$target" =~ (/etc/|/usr/|/root/|/var/|\.\.) ]]; then
+    emit "uncertain" "mkdir-rmdir-system-or-traversal" "目标含系统路径 / path traversal"
+  fi
+
+  if [[ "$target" =~ ^(${PROJECT_ROOT}/)?(docs|\.prompts|scripts)(/|$) ]] \
+     || [[ "$target" =~ ^/tmp/[a-zA-Z0-9_.-]+$ ]]; then
+    emit "safe" "mkdir-rmdir-bounded" "目录创建/删除在项目内（rmdir 拒绝非空，完全可逆）"
+  fi
+  return 1
+}
+classify_mkdir_rmdir
+
+# ── Stage 5: 默认 uncertain ─────────────────────────────────────
+emit "uncertain" "no-rule-match" "无规则命中，默认不确定"
