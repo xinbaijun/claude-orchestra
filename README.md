@@ -20,7 +20,7 @@
 读完下面 7 个 Pattern，你可以：
 
 - **轻量借鉴**：抄 1-2 个 pattern 到自己 repo 手动复刻（不装本 repo），最低门槛是改 5 个 markdown 文件 + 1 个 CLAUDE.md
-- **全套复用**：clone + `bash init.sh` 装一套（详见底部「参考实现」段）
+- **全套复用（copy-and-go）**：把这套复制到你的工作目录就能用 —— 配置在**运行时探测**（`git rev-parse` 拿仓根，CLI/session 名走默认或可选 `scripts/orchestra.conf`），**不需要 sed、不需要装 launcher**。唯一一次性动作是把 `scripts/` 加进 PATH（一行，或跑可选的 `bash scripts/install.sh`）。详见底部「参考实现」段
 
 ---
 
@@ -111,7 +111,7 @@ worker 撞权限框时按 trust 档分流：
 - **L1**（信任度高的业务 worker）：safe 清单自动批；不安全 → 推 chore-monitor cc 全自动判
 - **L2**（默认业务 worker）：safe 清单自动批；不安全 → 推 chore-monitor，高危再 PUSH-BUTLER 等人
 
-freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker 自适应降频。daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → exit 99 自杀（keeper 抓到判定致命停 respawn 写状态文件）。daemon 主 tick 末尾 atomic write `var/sentinel/state.json`（含 cc 上下文 token），`peek` 直接读不重新 scrape。
+freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker 自适应降频。daemon 异常 exit 由 keeper wrapper 15s 自动 respawn。daemon 主 tick 末尾 atomic write `var/sentinel/state.json`（含 cc 上下文 token），`peek` 直接读不重新 scrape。
 
 **为什么有效**：散在多处的 N 个 watchdog-light bash 进程难 debug 难重启，统一成单 daemon 后可观测可重启；watchlist 收敛到 tmux 名后缀后零状态文件漂移（kill session 即自动剔除）。safe 清单自动批掉 95% 的 Read/Glob/Grep/git status 安全框，用户只看真危险的。
 
@@ -168,7 +168,7 @@ freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker �
 
 ### 工具
 
-`scripts/install.sh` 装 launcher 到 `/usr/local/bin/`，全 PATH 直调：
+工具靠 `scripts/orchestra-env.sh`（每个脚本顶部 source）在运行时探测配置 + 把 `scripts/` 入 PATH，裸名直调，**不装 launcher**。把 `scripts/` 加进 PATH 后（或跑可选的 `bash scripts/install.sh`）：
 
 **基础 worker / session 管理**：`tspawn` / `tpush` / `revive` / `jsonl-status` / `myjsonl` / `work_log`
 
@@ -178,7 +178,7 @@ freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker �
 
 **管家 bash function 套件**：`butler_commit` / `board_register` / `board_move_to_history` / `board_refresh_timestamp`
 
-**监督 / 自动批 / 服务 worker 重启**：`sentinel`（统一 daemon CLI） / `restart-chore` / `sshfs-check` / `chore-monitor-*` 自动化套件（board-sweep / drift-auto-fix / doc-archive-sweep / route / tick 等，daemon + chore-monitor 内部调）
+**监督 / 自动批 / 服务 worker 重启**：`sentinel`（统一 daemon CLI） / `restart-chore` / `chore-monitor-*` 自动化套件（board-sweep / drift-auto-fix / doc-archive-sweep / route / tick 等，daemon + chore-monitor 内部调）
 
 **REST API 测试**（opt-in）：`xhmapi` / `xhmapi-token-load`
 
@@ -186,18 +186,27 @@ freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker �
 
 ---
 
-## 想直接试
+## 想直接试（copy-and-go）
 
 ```bash
+# 1. 拿到这套（clone，或直接把 scripts/ + docs/ + .claude/ + CLAUDE.md.template 复制进你的仓库）
 git clone git@github.com:xinbaijun/claude-orchestra.git
 cd claude-orchestra
-bash init.sh        # 交互填 5-7 个参数
-bash scripts/install.sh
+
+# 2. 让工具裸名可调（唯一一次性动作，二选一）
+export PATH="$PWD/scripts:$PATH"        # 临时：当前 shell 生效
+bash scripts/install.sh                 # 或：可选便利脚本，把上面这行写进你的 shell rc + 配 tmux bell
+
+# 3. 起管家
+tmux new -s manager -d && tmux send-keys -t manager 'claude' Enter
+tmux attach -t manager                  # 在管家对话里打 /butler 看全局
 ```
 
-跑完起管家 `tmux new -s manager -d` → `claude` → 在管家对话里打 `/butler` 看全局。
+**不需要 sed、不需要装 launcher、不需要 sudo**。配置在运行时自动探测：`PROJECT_ROOT` 走
+`git rev-parse`，`CLI_CMD` 默认 `claude`、管家 session 默认 `manager`、session 前缀默认
+`<仓名>-`。要改默认 → `cp scripts/orchestra.conf.example scripts/orchestra.conf` 编辑即可。
 
-完整 setup / 参数解释 / 自定义路径 / Bell 配置见下一段「参考实现详细文档」。
+完整配置项 / 工作流生命周期 / Bell 配置见下一段「参考实现详细文档」。
 
 ---
 
@@ -211,19 +220,26 @@ bash scripts/install.sh
 - Claude Code 已安装（命令 `claude` 或自定义 `cc`）
 - git
 
-### init.sh 5-7 个参数
+### 配置项（全部有默认，零配置也能跑）
 
-| 问题 | 默认 | 说明 |
+配置在运行时由 `scripts/orchestra-env.sh` 探测；要 override 就 `cp scripts/orchestra.conf.example
+scripts/orchestra.conf` 后取消注释要改的项（`orchestra.conf` 已 gitignored）。
+
+| 变量 | 默认 | 说明 |
 |---|---|---|
-| `PROJECT_NAME` | `my-project` | kebab-case，写进 CLAUDE.md 顶部 |
-| `PROJECT_ROOT` | 当前目录 | 项目根绝对路径 |
+| `PROJECT_ROOT` | `git rev-parse --show-toplevel` | 仓根，自动探测；非 git 仓 fallback 到 `scripts/` 上级 |
+| `PROJECT_NAME` | 仓根目录名 | 写进 CLAUDE.md 顶部 |
 | `BUTLER_SESSION` | `manager` | 管家 tmux session 名 |
-| `CLI_CMD` | `claude` | Claude Code CLI 命令名 |
-| `GIT_WRAPPER` | `git` | git 命令名，可填 wrapper |
-| 装 xhmapi？(y/N) | `N` | V3 REST API curl wrapper（opt-in） |
-| `API_HOST` / `TEST_ACCOUNT` | — | 仅装 xhmapi 时问 |
+| `CLI_CMD` | `claude` | Claude Code CLI 命令名（用 wrapper 如 `cc` 时改） |
+| `GIT_WRAPPER` | `git` | git 命令名，可填 wrapper（`gh` / 自写） |
+| `SESSION_PREFIX` | `<仓名>-` | 本项目 session 统一前缀（peek/sentinel 过滤用） |
+| `SERVICE_SESSION` | `<前缀>services` | 服务容器 session（butler + chore-* 常驻） |
+| `PROJECT_SUBDIR` | 空 | 代码子目录前缀（扁平 repo 留空） |
+| `API_HOST` / `TEST_ACCOUNT` | 示例值 | 仅 xhmapi（REST API 测试）用，opt-in |
 
-填完会自动 sed 替换模板里的 placeholder，跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`，生成最小 `.claude/settings.local.json`。
+可选 `bash scripts/install.sh` 做 4 件便利事（全幂等）：`chmod +x scripts/*` + 把 `scripts/`
+加进 shell rc 的 PATH + 配 tmux bell/history/关右键 + 从 `.example` 生成 `.claude/settings.local.json`。
+**不跑也行**，手动把 `scripts/` 加进 PATH 即可。
 
 ### 工作流生命周期
 
@@ -247,10 +263,10 @@ bash scripts/install.sh
 
 ### 自由定制
 
-- **git wrapper**：默认 `git`，有 wrapper（`xhmgit` / `gh` / 自写）→ init.sh 填 `GIT_WRAPPER`
-- **cli 命令**：默认 `claude`，自定义 alias（如 `cc`）→ init.sh 填 `CLI_CMD`
-- **管家 session 名**：默认 `manager`，偏好 `butler` / `boss` → init.sh 填 `BUTLER_SESSION`
-- **中英文 slash**：英文是主源，中文别名指针自动复制（sshfs 环境 / 中文输入兜底）
+- **git wrapper**：默认 `git`，有 wrapper（`gh` / 自写）→ `orchestra.conf` 填 `GIT_WRAPPER`
+- **cli 命令**：默认 `claude`，自定义 alias（如 `cc`）→ `orchestra.conf` 填 `CLI_CMD`
+- **管家 session 名**：默认 `manager`，偏好 `butler` / `boss` → `orchestra.conf` 填 `BUTLER_SESSION`
+- **中英文 slash**：英文是主源，中文别名指针并存（终端/输入法对中文 slash 偶发不灵时兜底）
 - **更多状态文件**：照搬 `docs/ai-workflow/` schema pattern 加 `xxx.md`，建议 schema header + append-only
 - **bell 通知**：`.claude/settings.json` 已配 Notification hook + tmux `bell-action any`，外层终端标签页红点
 
@@ -262,7 +278,7 @@ bash scripts/install.sh
 - **jsonl 实时反查（不读 board uuid drift）** — `/peek` 信号 B 不读 board 备注里的 `jsonl=<前8位>`（cc `/clear` 会换 uuid，board 字段会漂），改成实时反查：tmux pane_pid → cc_pid → `~/.claude/sessions/<pid>.json` → 拿 jsonl mtime
 - **Bundled-Workspace-Changes-From race trailer** — 多 worker 并行 commit 时，stage+commit 中间 working tree 被其它 worker 改的"幽灵字节"。脚本层检测到 stage 之外仍有 modified 文件，自动在 commit message 末尾注入 `Bundled-Workspace-Changes-From: ...` trailer，让 git log 显式记录归属
 - **长 idle worker 两步法** — worker jsonl > 72h 不动 + 用户主动判"等触发条件" → 不简单 kill，走两步：① `tmux kill-session` 释放 session（jsonl 留着 `revive` 救活 hot context） ② 派 chore-runner append `resume_here.md` 一条**必含「触发条件」段**
-- **inline_launcher** — `sshfs-check` 这种救活类工具需要 sshfs 死时仍能跑 → install.sh 把 $target 全文 inline 进 launcher，sed 替换 `source` 行为库内容
+- **copy-and-go 的代价权衡** — 早期版本靠 `init.sh` sed 把 `${PROJECT_ROOT}` 等烤进 60+ 文件 + `install.sh` 往 `/usr/local/bin` 装 launcher（因为源项目曾跑在 sshfs/NTFS 上，`chmod +x` 不生效、PATH 找到也跑不起来）。本地化到本地 fs 后 exec bit 可用 → 改成 `orchestra-env.sh` 运行时探测（每个脚本顶部 source，`${VAR}` 在运行时解析）+ `scripts/` 自动入 PATH。净效果：复制到工作目录即可用，零 sed、零 launcher、零 sudo；唯一一次性动作是把 `scripts/` 加进 PATH
 - **xhmgit add-commit 原子动词**（可选） — 多 worker 并行 commit 用 `/tmp/<repo>.lock` mkdir 锁罩着 stage+commit + 开始前 stage 区干净检查 + commit message 走 stdin
 
 ### Tabby / iTerm / Windows Terminal Bell 配置
@@ -272,16 +288,6 @@ bash scripts/install.sh
 **iTerm2**：Preferences → Profiles → Terminal → **Silence bell** 取消勾选 + **Show bell icon in tabs**
 
 **Windows Terminal**：settings.json 加 `"bellStyle": "window"` 或 `"taskbar"`
-
----
-
-## 番外：跨主机源切换（小红猫 V3 特化，未抽进模板）
-
-源项目通过 sshfs 挂载 Windows / Mac 端 git 工作树到 Linux 服务器，衍生出 `xhmount-win` / `xhmount-mac` 切源工具 + `xhmgit` git dispatcher。**模板未集成**（多数项目 git 在本地），但 pattern 可借鉴：
-
-- **sshfs 挂主代码 + git 本机直跑** — sshfs 跑 git status 慢 100-200x，分离即可
-- **dispatcher 模式** — `/tmp/<project>-current-source` state 文件 + wrapper 读 state 选 backend
-- **占用检测拒切** — `lsof` 列 fd 占用，`--force` 强切
 
 ---
 
