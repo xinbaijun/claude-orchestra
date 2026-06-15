@@ -103,15 +103,19 @@
 
 ### Pattern 6: 监督 daemon 自动批安全权限框
 
-**做法**：单 daemon (`sentinel`) + watchlist 注册表 + keeper wrapper（15s 自动 respawn）；3 路由：worker 撞权限框 → 自动 push 到
+**做法**：单 daemon (`sentinel`) + keeper wrapper（15s 自动 respawn）。**watchlist = tmux session 名后缀本身**（无独立注册表文件）：daemon 枚举 `^<prefix>` session，按名字尾巴 `-L<n>-F<n>` 解码 **trust 档**（撞框怎么处理）+ **freq 档**（多久扫一次）。没有完整后缀的 session daemon 不管（opt-in）。
 
-- chore-monitor（safe 框，自动按 Yes）
-- self-autobatch（read-only 自己处理）
-- manager（危险/不确定，等用户）
+worker 撞权限框时按 trust 档分流：
 
-daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → exit 99 自杀（keeper 抓到判定致命停 respawn 写状态文件）。
+- **L0**（service worker / 显式信全档）：秒自动按 Yes，不 extract 不 escalate
+- **L1**（信任度高的业务 worker）：safe 清单自动批；不安全 → 推 chore-monitor cc 全自动判
+- **L2**（默认业务 worker）：safe 清单自动批；不安全 → 推 chore-monitor，高危再 PUSH-BUTLER 等人
 
-**为什么有效**：散在多处的 N 个 watchdog-light bash 进程难 debug 难重启，统一成单 daemon + 注册表后可观测可重启。`chore-monitor` 自动批掉 95% 的 Read/Glob/Grep/git status 安全框，用户只看真危险的。
+freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker 自适应降频。daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → exit 99 自杀（keeper 抓到判定致命停 respawn 写状态文件）。daemon 主 tick 末尾 atomic write `var/sentinel/state.json`（含 cc 上下文 token），`peek` 直接读不重新 scrape。
+
+**为什么有效**：散在多处的 N 个 watchdog-light bash 进程难 debug 难重启，统一成单 daemon 后可观测可重启；watchlist 收敛到 tmux 名后缀后零状态文件漂移（kill session 即自动剔除）。safe 清单自动批掉 95% 的 Read/Glob/Grep/git status 安全框，用户只看真危险的。
+
+`sentinel register <session> <L0|L1|L2> [F<n>]` 改的就是 tmux 名后缀；`set-trust` / `set-freq` 同理。
 
 **自己怎么借鉴**：
 - 用户量少 / worker 少（≤3）可不上 daemon，手动批就够了
@@ -134,16 +138,19 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 
 ## 速查表
 
-### 6 个 slash 命令
+### slash 命令
 
 | 命令 | 中文别名 | 触发场景 | 谁用 |
 |---|---|---|---|
 | `/butler` | `/管家` | 全局只读总结 + 决策建议 | 管家 |
 | `/dispatch <task>` | `/派单` | 派新 worker 起 session 干新活 | 管家 |
+| `/dispatch-prep` | — | 收管家 brief → 摸排 → 填 prompt 模板 | chore-runner |
 | `/peek` | `/巡视` | 轻量看每个 worker 在干啥 + 板漂 check | 管家 |
 | `/catchup` | `/盘点` | worker 中场补漏（commit + 待测 + 待答） | worker |
 | `/done` | `/收工` | worker 完工收尾（含 push 通知管家） | worker |
 | `/daily` | `/日报` | 跑 git log → 加工工作日志 | 任何对话 |
+| `/revive` | `/复活` | 复活已 kill 的 worker（cc --resume + 自动注册） | 管家 / PB |
+| `/project-butler` | `/项目管家` | 项目管家专属 SOP（可选高级用法） | 项目管家 |
 
 ### 9 个状态文件
 
@@ -159,15 +166,19 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 | `known_pitfalls.md` | 域特定坑点库 |
 | `README.md` | 目录索引 |
 
-### 10+ 工具
+### 工具
 
 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`，全 PATH 直调：
 
 **基础 worker / session 管理**：`tspawn` / `tpush` / `revive` / `jsonl-status` / `myjsonl` / `work_log`
 
+**worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息） / `approve`（批权限框） / `kill-worker`（完工三件套 cleanup） / `mcp-reconnect`（重连 MCP）
+
+**派单 / 收尾辅助**：`dispatch-prep-scout`（派单摸排 + prompt 骨架） / `worker-closeout-scan`（收尾前置摸排） / `worker-finalize-board`（收尾 board upsert）
+
 **管家 bash function 套件**：`butler_commit` / `board_register` / `board_move_to_history` / `board_refresh_timestamp`
 
-**监督 / 自动批 / 服务 worker 重启**：`sentinel` / `restart-chore` / `sshfs-check`
+**监督 / 自动批 / 服务 worker 重启**：`sentinel`（统一 daemon CLI） / `restart-chore` / `sshfs-check` / `chore-monitor-*` 自动化套件（board-sweep / drift-auto-fix / doc-archive-sweep / route / tick 等，daemon + chore-monitor 内部调）
 
 **REST API 测试**（opt-in）：`xhmapi` / `xhmapi-token-load`
 

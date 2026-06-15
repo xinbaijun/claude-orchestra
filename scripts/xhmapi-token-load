@@ -17,7 +17,7 @@
 #   5. 写到 scripts/.tokens/<account>.txt（chmod 600）
 #
 # 默认 log 源按账号选（可被 --from 覆盖）— 模板默认逻辑（按业务定制）：
-#   guest_test_* → logs/new_user_log.txt
+#   test_* → logs/new_user_log.txt
 #   其它 → logs/token_log.txt
 #
 # Token 是敏感数据，scripts/.tokens/ 应加进 .gitignore，永不入 repo。
@@ -28,11 +28,11 @@ TOKEN_DIR="${PROJECT_ROOT}/scripts/.tokens"
 DEFAULT_LOG="${PROJECT_ROOT}/logs/token_log.txt"
 GUEST_LOG="${PROJECT_ROOT}/logs/new_user_log.txt"
 
-# 按账号挑默认 log（guest_test_* 走游客日志）— 业务相关，按需改
+# 按账号挑默认 log（test_* 走游客日志）— 业务相关，按需改
 pick_default_log() {
   local acct="$1"
   case "$acct" in
-    guest_test_*) echo "$GUEST_LOG" ;;
+    test_*) echo "$GUEST_LOG" ;;
     *) echo "$DEFAULT_LOG" ;;
   esac
 }
@@ -45,7 +45,7 @@ usage() {
       xhmapi-token-load -h
 
 参数：
-  <account>             账号短名（如 139 / 178 / guest_test_xxx）
+  <account>             账号短名（如 139 / 178 / test_xxx）
   --from <log>          指定 log 源（默认 $DEFAULT_LOG）
   --paste               从 stdin 读 token（粘贴模式）
   --list                列已存 token 文件 + payload 摘要

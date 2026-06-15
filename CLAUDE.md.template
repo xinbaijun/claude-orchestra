@@ -167,6 +167,18 @@ worker 长时间不动（**jsonl > 72 小时** + capture-pane 无 thinking spinn
 
 **Step 2 — resume_here.md 记触发条件**：管家硬约束不能直接 Edit → 派 chore-runner append 一条到 `docs/ai-workflow/resume_here.md`，**必填「触发条件」段**（满足任一即可续）。
 
+### 项目管家层级（project-butler，可选高级用法）
+
+大项目里可以由**真管家**提拔一个 worker 当**项目管家（PB）**，给它**项目命名空间内的派单/回收权**，分担真管家的调度。完整设计见 `docs/feature-design/project-butler-tier.md`，SOP 见 `.claude/commands/project-butler.md`（`/project-butler`）。5 条硬约束：
+
+1. **PB = 项目内派单/回收权**，只在自己的命名空间 `${SESSION_PREFIX}<projectx>-*` 内。
+2. **真管家是唯一的真管家**，PB 由真管家 bootstrap，尊重其核心地位。
+3. **生命周期两端必通知真管家**：① 派出子对话（开始） ② kill/回收子对话（结束）。其余过程对真管家静默。
+4. **地位后缀** `-PB-L<n>-F<n>` 标识身份；**`tspawn` 检验派单来源**做闸门（非真管家 / 非对应 PB 不能往该命名空间派）；**专属 SOP** 规范行为。
+5. 命名空间锁死 `${SESSION_PREFIX}<projectx>-*`。
+
+跟 hub-worker（Agent 子代理：不进 board / 不收工 / 透明）的区别：PB 派的是**真 tmux 子对话**（占 board / 走 `/done` / 可 `revive` / 需通知）。读取/审计/单段实现走 hub-worker；长任务 / 需独立上下文监督救活走 PB 派真 worker。不需要这套的项目可完全忽略。
+
 ### Git 操作约定
 
 - 走 `${GIT_WRAPPER}`（默认 `git`；如有 wrapper 替换）
@@ -204,6 +216,10 @@ UI 框架有"按钮连点"问题的项目（Flutter / React Native 等），所�
 | `.claude/commands/done.md` | `/done` 命令的 10 步收尾 SOP |
 | `.claude/commands/butler.md` | `/butler` 命令的 5 段只读总结 SOP |
 | `.claude/commands/dispatch.md` | `/dispatch <task>` 派单 SOP（仅管家可用） |
+| `.claude/commands/dispatch-prep.md` | `/dispatch-prep` chore-runner 侧摸排起 prompt SOP |
 | `.claude/commands/peek.md` | `/peek` 巡视 SOP（仅管家可用） |
 | `.claude/commands/catchup.md` | `/catchup` 中场补漏 SOP |
 | `.claude/commands/daily.md` | `/daily` 工作日报 SOP |
+| `.claude/commands/project-butler.md` | `/project-butler` 项目管家专属 SOP（可选高级用法） |
+| `.claude/commands/revive.md` | `/revive` 复活已 kill 的 worker（cc --resume + 自动注册 daemon/board） |
+| `docs/feature-design/project-butler-tier.md` | 项目管家层级设计方案 |

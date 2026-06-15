@@ -99,6 +99,32 @@ install_launcher sentinel                 ${PROJECT_ROOT}/scripts/sentinel
 #       一行 restart-chore 替代手敲 11 步 tmux 序列。--reload 模式不 kill ${CLI_CMD} 安全
 install_launcher restart-chore            ${PROJECT_ROOT}/scripts/restart-chore
 
+# ---- 巡视 dashboard + worker 生命周期工具 ----
+# peek：/peek（巡视）多段 dashboard（capture / jsonl / drift / token / memory）
+# approve/look/talk：批权限框 / 瞬瞄单 session / 跨对话短消息（替代 LLM 现造 raw tmux）
+# kill-worker：完工 worker 三件套 cleanup（kill + sentinel unregister + board 搬历史）
+# worker-finalize-board / worker-closeout-scan：/done 收尾 board upsert + 前置摸排
+# dispatch-prep-scout：/dispatch 摸排 + prompt 骨架生成
+install_launcher peek                   ${PROJECT_ROOT}/scripts/peek
+install_launcher approve                ${PROJECT_ROOT}/scripts/approve
+install_launcher look                   ${PROJECT_ROOT}/scripts/look
+install_launcher talk                   ${PROJECT_ROOT}/scripts/talk
+install_launcher kill-worker            ${PROJECT_ROOT}/scripts/kill-worker
+install_launcher mcp-reconnect          ${PROJECT_ROOT}/scripts/mcp-reconnect
+install_launcher worker-finalize-board  ${PROJECT_ROOT}/scripts/worker-finalize-board
+install_launcher worker-closeout-scan   ${PROJECT_ROOT}/scripts/worker-closeout-scan
+install_launcher dispatch-prep-scout    ${PROJECT_ROOT}/scripts/dispatch-prep-scout
+
+# ---- chore-monitor 自动化套件 ----
+# chore-monitor service worker 的纯机械算子（board-sweep / drift-auto-fix /
+# doc-archive-sweep / route LLM-JUDGE / classify-cmd / tick state.json 等），
+# 互相调用 + 被 sentinel-daemon / chore-monitor cc 调用 → 全装 PATH。
+# 注意：rules 数据在 scripts/data/*.json（非脚本，不装 launcher，由脚本按
+# ${PROJECT_ROOT}/scripts/data/ 读；init.sh 已对其做 placeholder 替换）。
+for cm in ${PROJECT_ROOT}/scripts/chore-monitor-* ${PROJECT_ROOT}/scripts/sentinel-jsonl-tail; do
+  [ -f "$cm" ] && install_launcher "$(basename "$cm")" "$cm"
+done
+
 # ---- API curl wrapper（opt-in，仅 INSTALL_XHMAPI=1 时装）----
 # 用途：worker 一行 curl 测后端 REST API（含 token 自动管理）
 # 业务相关，不强装；不做 REST API 项目可永远不开

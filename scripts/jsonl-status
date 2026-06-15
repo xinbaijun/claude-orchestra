@@ -11,7 +11,7 @@
 #   ─────────────────────────  ──────────
 #   chore-runner               2m
 #   wallpaper-photo-upload     9m
-#   damodel-recon              NOT FOUND
+#   login-refactor              NOT FOUND
 #
 # 反查策略（封装 /peek SOP Step 2 信号 B）：
 #   Path A（主）：tmux list-panes pane_pid → pgrep -P claude 拿 cc_pid →

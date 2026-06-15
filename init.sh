@@ -30,6 +30,18 @@ BUTLER_SESSION=$(ask BUTLER_SESSION "管家 tmux session 名" "manager")
 CLI_CMD=$(ask CLI_CMD "Claude Code CLI 命令名" "claude")
 GIT_WRAPPER=$(ask GIT_WRAPPER "git 命令名（可填 wrapper）" "git")
 
+# 共享 tmux server 卫生：所有本项目 session 加统一前缀，peek / sentinel 按 ^<prefix> 过滤
+# 只管自己的 session（root 账户上可能跑着别人的 tmux）。默认 <project>-。
+SESSION_PREFIX=$(ask SESSION_PREFIX "本项目 session 名前缀（peek/sentinel 按此过滤）" "${PROJECT_NAME}-")
+
+# 服务容器 session：butler + chore-runner + chore-monitor 作为它的 window 常驻。
+# 单 session 部署可填成跟管家 session 同名。默认 <prefix>services。
+SERVICE_SESSION=$(ask SERVICE_SESSION "服务容器 tmux session 名（含 service worker windows）" "${SESSION_PREFIX}services")
+
+# 项目子目录前缀（git root 下若代码在子目录，如 Flutter app 在 app/）。
+# 扁平 repo 留空即可（worker-closeout-scan / dispatch-prep-scout 用它剥路径前缀）。
+PROJECT_SUBDIR=$(ask PROJECT_SUBDIR "代码子目录前缀（扁平 repo 留空）" "")
+
 # JSONL_DIR 自动探测（Claude Code 约定：~/.claude/projects/-<dir-with-slashes-as-dashes>）
 JSONL_DIR_GUESS="$HOME/.claude/projects/-$(echo "$PROJECT_ROOT" | sed 's|^/||; s|/|-|g')"
 JSONL_DIR=$(ask JSONL_DIR "cc jsonl 目录（默认探测值）" "$JSONL_DIR_GUESS")
@@ -54,6 +66,9 @@ cat <<EOF
   PROJECT_NAME     = $PROJECT_NAME
   PROJECT_ROOT     = $PROJECT_ROOT
   BUTLER_SESSION   = $BUTLER_SESSION
+  SESSION_PREFIX   = $SESSION_PREFIX
+  SERVICE_SESSION  = $SERVICE_SESSION
+  PROJECT_SUBDIR   = ${PROJECT_SUBDIR:-(空)}
   CLI_CMD          = $CLI_CMD
   GIT_WRAPPER      = $GIT_WRAPPER
   JSONL_DIR        = $JSONL_DIR
@@ -69,27 +84,17 @@ echo ""
 echo -e "${B}${BLUE}[1/3] 替换模板 placeholder...${R}"
 
 # 收集所有要处理的文件（避开 .git / node_modules / venv / 已生成 settings.local）
+# scripts/ 下全部脚本 + data/*.json + .prompts-templates/*.md 一网打尽（含未来新增的，
+# 不必再逐个 -name 列），外加 docs/ 和 .claude/commands/ 的 *.md / *.template / settings.json。
 FILES=$(find . -type f \( \
     -name "*.md" -o \
-    -name "*.md.template" -o \
-    -name "*.sh" -o \
-    -name "tspawn" -o \
-    -name "tpush" -o \
-    -name "revive" -o \
-    -name "jsonl-status" -o \
-    -name "myjsonl" -o \
-    -name "work_log" -o \
-    -name "butler_commit" -o \
-    -name "board_register" -o \
-    -name "board_refresh_timestamp" -o \
-    -name "board_move_to_history" -o \
-    -name "sshfs-check" -o \
-    -name "xhmapi" -o \
-    -name "xhmapi-token-load" -o \
+    -name "*.template" -o \
+    -path "./scripts/*" -o \
     -name "settings.json" \
   \) \
   -not -path "./.git/*" \
   -not -path "./node_modules/*" \
+  -not -path "./scripts/.tokens/*" \
   -not -name ".gitignore" \
   -not -name "init.sh" \
   -not -name "LICENSE")
@@ -100,6 +105,9 @@ for f in $FILES; do
     -e "s|\${PROJECT_NAME}|$PROJECT_NAME|g" \
     -e "s|\${PROJECT_ROOT}|$PROJECT_ROOT|g" \
     -e "s|\${BUTLER_SESSION}|$BUTLER_SESSION|g" \
+    -e "s|\${SESSION_PREFIX}|$SESSION_PREFIX|g" \
+    -e "s|\${SERVICE_SESSION}|$SERVICE_SESSION|g" \
+    -e "s|\${PROJECT_SUBDIR}|$PROJECT_SUBDIR|g" \
     -e "s|\${CLI_CMD}|$CLI_CMD|g" \
     -e "s|\${GIT_WRAPPER}|$GIT_WRAPPER|g" \
     -e "s|\${JSONL_DIR}|$JSONL_DIR|g" \
@@ -158,6 +166,15 @@ else
       "Bash(board_move_to_history:*)",
       "Bash(sshfs-check)",
       "Bash(sshfs-check:*)",
+      "Bash(peek)",
+      "Bash(peek:*)",
+      "Bash(look:*)",
+      "Bash(talk:*)",
+      "Bash(approve:*)",
+      "Bash(mcp-reconnect:*)",
+      "Bash(worker-finalize-board:*)",
+      "Bash(worker-closeout-scan:*)",
+      "Bash(dispatch-prep-scout:*)",
       "Bash(date:*)",
       "Bash(wc -l:*)",
       "Edit(docs/ai-workflow/session_board.md)",
