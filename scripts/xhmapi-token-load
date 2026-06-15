@@ -22,6 +22,9 @@
 #
 # Token 是敏感数据，scripts/.tokens/ 应加进 .gitignore，永不入 repo。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 TOKEN_DIR="${PROJECT_ROOT}/scripts/.tokens"

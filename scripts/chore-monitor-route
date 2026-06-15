@@ -37,6 +37,9 @@
 #   L1 — 信任 worker 但仍人(monitor) 在中间，high 也让 LLM 判一下是否合理
 #   L2 — 默认 / 不熟 worker，high-danger 直接推管家拍板不让 LLM 判（兜底）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 if [[ $# -lt 2 ]]; then

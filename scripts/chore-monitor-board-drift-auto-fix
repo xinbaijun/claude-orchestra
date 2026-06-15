@@ -32,6 +32,9 @@
 #
 # 末尾 1 行汇总：`✅ N 类异常已处理 / W 个 SKIP`，或 `✅ 板态一致 + watchlist 无盲区` 全无异常时
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 source ${PROJECT_ROOT}/scripts/butler-helpers.sh

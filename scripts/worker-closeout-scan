@@ -31,6 +31,9 @@
 # ⚠️ 项目特定段（接口前缀 / 真机 SDK 关键词 / 路径启发）下方有标注，
 #    换到别的项目时按自己的技术栈改 grep pattern。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 SESSION=""

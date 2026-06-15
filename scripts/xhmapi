@@ -22,6 +22,9 @@
 #
 # 配套：xhmapi-token-load 抽 token / 切账号
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 HOST="${XHMAPI_HOST:-${API_HOST}}"

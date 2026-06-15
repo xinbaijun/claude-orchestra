@@ -15,6 +15,9 @@
 #   2  session 不存在
 #   3  目标在权限框等待批准
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -euo pipefail
 
 INPUT="${1:?用法: tpush <session> <prompt-file> [--force]}"

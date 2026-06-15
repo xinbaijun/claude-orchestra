@@ -26,6 +26,9 @@
 #   2  target session 不存在
 #   3  capture 失败（tmux capture-pane exit code 非 0）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 resolve_target() {

@@ -1,0 +1,51 @@
+# orchestra.conf — 可选配置覆盖（copy-and-go 默认全自动，本文件只在你要改默认时用）
+#
+# 用法：复制成 scripts/orchestra.conf 再按需取消注释 / 改值。
+#     cp scripts/orchestra.conf.example scripts/orchestra.conf
+# orchestra.conf 已 gitignored（你的本地配置不会进 git / 不会冲突）。
+#
+# 纯 KEY=VALUE bash 语法，orchestra-env.sh 会 source 它。**只设你要 override 的**，
+# 没设的项走 orchestra-env.sh 的智能默认（见每项注释里的「默认」）。
+
+# --- 最常改的两项 ---
+
+# Claude Code CLI 命令名。默认 claude；用自定义 wrapper（如本项目的 cc）就改这里。
+# （不自动探测 cc —— 多数系统 cc 是 C 编译器会误判，所以默认 claude。）
+# CLI_CMD=cc
+
+# git 命令名。默认 git；有 wrapper（如 xhmgit / gh / 自写）填这里。
+# GIT_WRAPPER=git
+
+# --- session 命名（多数项目用默认即可）---
+
+# 管家 tmux session 名。默认 manager。
+# BUTLER_SESSION=manager
+
+# 本项目所有 session 的统一前缀（peek / sentinel 按 ^<prefix> 过滤只管自己的 session）。
+# 默认 <项目名>-（项目名 = 仓根目录名）。
+# SESSION_PREFIX=myproj-
+
+# 服务容器 session 名（butler + chore-runner + chore-monitor 作为它的 window 常驻）。
+# 默认 <SESSION_PREFIX>services。单 session 部署可填成跟 BUTLER_SESSION 同名。
+# SERVICE_SESSION=myproj-services
+
+# --- 路径 / 探测（一般不用动，留给特殊布局）---
+
+# 项目根绝对路径。默认 git rev-parse --show-toplevel 自动探测，探测不到取 scripts/ 上一级。
+# 只有非 git 仓 / 特殊布局才需要手填。
+# PROJECT_ROOT=/abs/path/to/repo
+
+# 项目名（kebab-case）。默认 = 仓根目录名。
+# PROJECT_NAME=my-project
+
+# 代码子目录前缀（git 根下代码在子目录时，如 Flutter app 在 app/）。扁平 repo 留空。
+# worker-closeout-scan / dispatch-prep-scout 用它剥路径前缀。
+# PROJECT_SUBDIR=app/
+
+# cc jsonl 目录。默认按 Claude Code 约定从 PROJECT_ROOT 推导（~/.claude/projects/-<根>）。
+# JSONL_DIR=/root/.claude/projects/-abs-path-to-repo
+
+# --- REST API 测试 wrapper（xhmapi，opt-in，不做 REST API 项目忽略）---
+
+# API_HOST=https://api.example.com
+# TEST_ACCOUNT=test_user

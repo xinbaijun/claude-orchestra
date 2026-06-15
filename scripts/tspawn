@@ -43,6 +43,9 @@
 #   3  cc 启动超时（60s 内没看到 ❯ prompt；cc 升级提示横幅拖慢首屏渲染，实测 ~20-25s 才就绪）
 #   5  派单来源检验未过（非管家/项目管家越权调用 tspawn）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -euo pipefail
 
 NO_PREFIX=0

@@ -26,6 +26,9 @@
 #
 # Exit codes: 0 正常（含全 SKIP）；1 参数错；其它非致命继续下一个 doc
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 DRY_RUN=0

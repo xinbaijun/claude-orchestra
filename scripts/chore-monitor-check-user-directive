@@ -30,6 +30,9 @@
 #   - 用户原话措辞模糊（"调整下" / "看着办"）不算 directive（关键词清单卡死）
 #   - 命中后 audit log 必须显示截短原话，事后误判可追溯
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 JSONL_DIR="${JSONL_DIR}"

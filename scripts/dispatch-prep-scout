@@ -30,6 +30,9 @@
 #
 # 注意：4 类 flag 不另开段，flag 信息塞段 4 末尾"⚠️ 注意"行（不破段数限制）。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 SESSION=""

@@ -11,6 +11,9 @@
 # 由 `sentinel start` 通过 nohup 起，不要直接手动跑。
 # 关键安全：不能用 exec daemon 模式（exec 替换 keeper 进程 = 失去 wrapper 效果）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 STOP_FLAG=/var/run/sentinel.stop

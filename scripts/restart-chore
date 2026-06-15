@@ -26,6 +26,9 @@
 #   2  ${CLI_CMD} 启动超时（30s 未见 ❯）
 #   3  tpush reload 失败
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 # ── prompt 模板路径（spawn / reload 共用）──

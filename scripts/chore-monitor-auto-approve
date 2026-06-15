@@ -22,6 +22,9 @@
 #
 # 注：上游 chore-monitor cc 必须已经用 chore-monitor-classify-cmd 判过 safe，本脚本不重判。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 if [[ $# -lt 2 ]]; then

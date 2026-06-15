@@ -34,6 +34,9 @@
 #
 # **不 commit**（chore-monitor 永不 commit；piggyback 由下次业务 commit sweep）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 BOARD_FILE="${BOARD_FILE:-${PROJECT_ROOT}/docs/ai-workflow/session_board.md}"

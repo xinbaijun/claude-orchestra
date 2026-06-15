@@ -24,6 +24,9 @@
 #   1  参数错 / msg 含换行
 #   2  target session 不存在
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 # ── resolve_target helper（与 tpush 同款）─────────────────────────────────

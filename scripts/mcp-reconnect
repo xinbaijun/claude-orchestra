@@ -24,6 +24,9 @@
 #   3  cc 正撞权限框（先 approve 再来）
 #   4  /mcp 菜单没出来（cc 可能 thinking / 输入框有内容）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"

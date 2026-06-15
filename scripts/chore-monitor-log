@@ -13,6 +13,9 @@
 # 设计哲学：cc 看 prompt 里 inline bash 才有 quirk 风险；
 # cc 看到 trusted ASCII binary path `chore-monitor-log "..." "..." "..."` 零风险。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 

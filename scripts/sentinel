@@ -37,6 +37,9 @@
 #   2  daemon 状态异常（start 失败 / stop 时不在跑）
 #   3  rename 失败 / 找不到 tmux 名
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 

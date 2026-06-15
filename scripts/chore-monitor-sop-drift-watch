@@ -24,6 +24,9 @@
 #
 # audit log：$XHM_VAR/audit/sop-drift-watch.log（仅 DRIFT 事件记，OK 不刷屏）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"

@@ -15,6 +15,9 @@
 # 输出：stdout 0-10 行 commit 主题，最新在上
 # exit 0 统一（无 commit 也返 0 + 空 stdout）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 if [[ $# -lt 1 ]]; then

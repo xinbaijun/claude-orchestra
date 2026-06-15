@@ -18,6 +18,9 @@
 # ^${SESSION_PREFIX} 前缀过滤；${SERVICE_SESSION} 容器（管家 + chore-runner +
 # chore-monitor 3 window）字面量也算命中。加 --all flag 跳过过滤显示全部。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 EXCLUDE_SESSION="${EXCLUDE_SESSION:-${SERVICE_SESSION}}"

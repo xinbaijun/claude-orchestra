@@ -13,6 +13,9 @@
 #
 # exit 0 (统一返 0，缺失字段靠 JSON 表达)
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 if [[ $# -lt 1 ]]; then

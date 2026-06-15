@@ -24,6 +24,9 @@
 #
 # 入口脚本（/usr/local/bin/butler_commit 等）通过 source 本文件 + 调函数实现。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 BOARD=${PROJECT_ROOT}/docs/ai-workflow/session_board.md
 BUTLER=docs/ai-workflow/butler_decisions.md
 

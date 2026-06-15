@@ -31,6 +31,9 @@
 #   2  session 已存在 / 120s 超时 cc UI 没起来
 #   3  找不到 jsonl UUID
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -euo pipefail
 
 NEW_NAME_MODE=0

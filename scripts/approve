@@ -29,6 +29,9 @@
 #   3  框不存在（REJECT）
 #   4  批后框仍在（RETRY-PENDING，可能 worker 没反应 / cc thinking 慢）
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 # resolve_target（同 talk / tpush 同款）

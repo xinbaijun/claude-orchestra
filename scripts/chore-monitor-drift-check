@@ -24,6 +24,9 @@
 #   CANDIDATE    <session>   commits=<count>   ↓ commit 主题列继续 stdout 多行（喂 LLM 判）
 #   THROTTLED    <session>   last_push_<ts>
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 

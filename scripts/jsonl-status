@@ -30,6 +30,9 @@
 #   1  ≥ 1 session NOT FOUND
 #   2  tmux ls 失败 / 服务器异常
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 # 注意：不 set -e，单 session 失败不停整批
 

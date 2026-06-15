@@ -12,6 +12,9 @@
 #
 # 找不到 / 文件不存在 → 空字符串 + 分隔符（仍出一个分隔符让调用方好解析）。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 
 JSONL="${1:-}"

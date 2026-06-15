@@ -20,6 +20,9 @@
 #
 # 设计哲学：脚本越笨越好。加工（同主题合并 / 翻译 / 分时段 / 列阻塞）交给管家或 /daily SOP 做。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -e
 
 case "${1:-today}" in

@@ -13,6 +13,9 @@
 #
 # 向后兼容：保留 CLI 签名 + 输出 "RETIRED"，monitor SOP Step 4.5 即使仍调也无副作用。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -uo pipefail
 echo "RETIRED"   # freq 自适应已移交 daemon retier_worker，本路径不再 set-freq
 exit 0

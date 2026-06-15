@@ -8,6 +8,9 @@
 #
 # 实现在 scripts/butler-helpers.sh，本文件仅做 source + dispatch。
 
+# --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"
+
 set -e
 source ${PROJECT_ROOT}/scripts/butler-helpers.sh
 butler_commit "$@"
