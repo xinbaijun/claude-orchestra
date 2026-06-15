@@ -29,6 +29,11 @@
 # 默认 <SESSION_PREFIX>services。单 session 部署可填成跟 BUTLER_SESSION 同名。
 # SERVICE_SESSION=myproj-services
 
+# 共享 root 隔离闸。默认 0（不强制前缀，sentinel-daemon 靠 -L<n>-F<n> 后缀认 managed worker）。
+# **多人共用同一个 root / 同一个 tmux server 时设 1** —— daemon 只监督带 SESSION_PREFIX 前缀的
+# session，防别人碰巧用了 -L<n>-F<n> 后缀的 session 被你的 daemon 误拍 Enter / 误批权限框。
+# STRICT_SESSION_PREFIX=1
+
 # --- 路径 / 探测（一般不用动，留给特殊布局）---
 
 # 项目根绝对路径。默认 git rev-parse --show-toplevel 自动探测，探测不到取 scripts/ 上一级。

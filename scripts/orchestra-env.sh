@@ -57,9 +57,13 @@ fi
 : "${API_HOST:=https://api.example.com}"
 : "${TEST_ACCOUNT:=test_user}"
 
+# 共享 root 隔离闸（默认关，保向后兼容）。=1 时 sentinel-daemon 只管 ${SESSION_PREFIX}
+# 前缀的独立 session —— 防共享 root 下别人碰巧带 -L<n>-F<n> 后缀的 session 被误监督。
+: "${STRICT_SESSION_PREFIX:=0}"
+
 export PROJECT_ROOT PROJECT_NAME CLI_CMD GIT_WRAPPER SESSION_PREFIX \
        BUTLER_SESSION SERVICE_SESSION PROJECT_SUBDIR JSONL_DIR \
-       API_HOST TEST_ACCOUNT ORCHESTRA_SCRIPTS_DIR
+       API_HOST TEST_ACCOUNT STRICT_SESSION_PREFIX ORCHESTRA_SCRIPTS_DIR
 
 # --- copy-and-go PATH：让裸工具名可解析（脚本间互调 + Claude 非交互 Bash）---
 # 把 scripts/ 前置进 PATH（幂等）。配合 chmod +x（本地 fs 上有效，方案 D 本地化后不再受

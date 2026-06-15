@@ -115,7 +115,8 @@ parse_tmux_name_suffix() {
 }
 
 # discover_workers — 从 tmux ls + ${SERVICE_SESSION} window 列表枚举所有 managed worker
-# 业务 worker：独立 session，前缀 `${SESSION_PREFIX}` 不强制（用户可叫别的前缀 + -L2-F1 等）
+# 业务 worker：独立 session。默认前缀 `${SESSION_PREFIX}` 不强制（用户可叫别的前缀 + -L2-F1 等）；
+#   STRICT_SESSION_PREFIX=1 时强制只管 ${SESSION_PREFIX} 前缀的 session（共享 root 隔离闸，见下）
 # service worker：${SERVICE_SESSION} 内 window；过滤掉 butler（管家自己不被监督）
 # 输出（每行一个）：session_name（独立）或 window_name（service worker，无 session: 前缀，跟原 watchlist key 模式一致）
 # 注意：daemon 不主动加 `:0`；resolve_target 负责把 chore-runner-L0-F0 映射到 ${SERVICE_SESSION}:chore-runner-L0-F0
@@ -125,6 +126,11 @@ discover_workers() {
   while IFS= read -r s; do
     [[ -z "$s" ]] && continue
     [[ "$s" == "${SERVICE_SESSION}" ]] && continue
+    # 共享 root 隔离闸（opt-in，STRICT_SESSION_PREFIX=1）：只管 ${SESSION_PREFIX} 前缀的 session，
+    # 防共享 root 下别人碰巧带 -L<n>-F<n> 后缀的 session 被误监督（默认 0 = 不强制，保向后兼容）。
+    if [[ "${STRICT_SESSION_PREFIX:-0}" == "1" && -n "${SESSION_PREFIX}" && "$s" != ${SESSION_PREFIX}* ]]; then
+      continue
+    fi
     parse_tmux_name_suffix "$s" >/dev/null 2>&1 && echo "${s}:0"
   done < <(tmux ls -F '#{session_name}' 2>/dev/null)
 

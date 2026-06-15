@@ -279,6 +279,8 @@ scripts/orchestra.conf` 后取消注释要改的项（`orchestra.conf` 已 gitig
 
 **watchlist = tmux session 名后缀本身**（无独立注册表文件）：daemon 只管名字带完整 `-L<n>-F<n>` 后缀的 session（opt-in；`tmux kill-session` 即自动剔除）。
 
+> **共享 root / 共享 tmux server 注意**：默认隔离靠 `-L<n>-F<n>` 后缀，**不靠前缀**——别人没这后缀的 session 不会被碰，但万一别人碰巧用了这后缀就会误监督。多人共用同一 root 时在 `orchestra.conf` 设 **`STRICT_SESSION_PREFIX=1`**，daemon 就只监督带 `${SESSION_PREFIX}` 前缀的 session（既要前缀又要后缀，双保险）。
+
 **L 档（trust — 撞权限框怎么处理）**
 
 | 档 | 撞框行为 | 适用 |
