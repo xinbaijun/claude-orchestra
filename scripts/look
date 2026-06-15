@@ -1,0 +1,94 @@
+#!/bin/bash
+# look — 一行瞄 worker capture-pane（替代 LLM 现造 tmux capture-pane -p -S -N | tail -N）
+#
+# 用法：
+#   look <session> [N=30]        瞄 session 末 N 行（默认 30）
+#   look <session>:<win> [N]     指定 window
+#   look -h | --help             本帮助
+#
+# 内部 = tmux capture-pane -t <resolved> -p -S -N | tail -N
+#
+# 防呆：
+#   - target 不存在 → fail-fast exit 2
+#   - butler ambiguous（${SERVICE_SESSION} / 管家 / butler）→ 显式 ${BUTLER_SESSION}
+#   - N 范围 [5, 500]；越界拒绝（防误传 -S -3000 拖慢）
+#
+# 跟 peek 的区别：
+#   peek         — 全局 4 段 dashboard（capture + jsonl + drift + cc memory），重
+#   look <s>     — 单 session 瞬瞄输出 raw capture 文本，轻
+#
+# 用途：butler 摸排 worker 当前状态最高频 case。
+# 不打 audit log（只读 + 高频，attest 无价值）。
+#
+# Exit codes:
+#   0  capture 成功（stdout 含 N 行 capture）
+#   1  参数错
+#   2  target session 不存在
+#   3  capture 失败（tmux capture-pane exit code 非 0）
+
+set -uo pipefail
+
+resolve_target() {
+  local input="$1"
+  case "$input" in
+    ${SERVICE_SESSION}|管家|butler) echo "${BUTLER_SESSION}"; return 0 ;;
+  esac
+  if [[ "$input" == *:* ]]; then
+    echo "$input"
+    return 0
+  fi
+  if tmux has-session -t "$input" 2>/dev/null; then
+    echo "$input"
+    return 0
+  fi
+  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
+    echo "${SERVICE_SESSION}:$input"
+    return 0
+  fi
+  echo "$input"
+  return 1
+}
+
+if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
+  cat <<EOF
+用法: look <session> [N=30]
+  瞄 session 末 N 行 capture-pane（默认 30，范围 5-500）
+
+例：
+  look chore-runner               末 30 行
+  look ${SESSION_PREFIX}some-worker 50         末 50 行
+  look butler                     管家末 30 行（自动 anchor :butler）
+  look ${SESSION_PREFIX}foo:1                  指定 window 1
+
+跟 peek 区别：
+  peek <s>    — 全局 dashboard（capture + jsonl + drift + cc memory），重
+  look <s>    — 单 session 瞬瞄 raw capture，轻
+EOF
+  exit 1
+fi
+
+INPUT="$1"
+N="${2:-30}"
+
+# 校验 N
+if ! [[ "$N" =~ ^[0-9]+$ ]] || (( N < 5 )) || (( N > 500 )); then
+  echo "❌ N 必须是 5-500 整数（默认 30），传入: $N" >&2
+  exit 1
+fi
+
+# resolve
+TARGET=$(resolve_target "$INPUT") || {
+  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
+  exit 2
+}
+
+# 不带 :win 补 :0
+if [[ "$TARGET" != *:* ]]; then
+  TARGET="${TARGET}:0"
+fi
+
+# capture（-S -N 从尾部回看 N 行；tail -N 兜底）
+if ! tmux capture-pane -t "$TARGET" -p -S "-$N" 2>/dev/null | tail -"$N"; then
+  echo "❌ capture-pane 失败: $TARGET" >&2
+  exit 3
+fi

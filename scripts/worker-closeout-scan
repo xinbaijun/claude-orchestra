@@ -1,0 +1,244 @@
+#!/bin/bash
+# worker-closeout-scan — /收工 前置摸排
+#
+# 仿 dispatch-prep-scout 范式：脚本干**前置摸排**，LLM 看 brief 决定每步走啥。
+# 一次性把 /收工 8 步 LLM 需要看的"哪些状态文件有本会话相关条目 / 改动文件性质
+# 分类 / commit 主题推荐"打包成一份 brief，省 5-10 次单独 grep + ${GIT_WRAPPER} status。
+#
+# 用法：
+#   worker-closeout-scan                       自动从 tmux display-message 取本 session
+#   worker-closeout-scan --session <name>      显式指定（管家 cc 不在目标 tmux 内时用）
+#
+# 输出（一份 brief 到 stdout）：
+#   📊 收工前置摸排 — <session>
+#   🔹 git status 改动文件
+#   🔹 5 状态文件本会话相关条目命中
+#   🔹 claude_changes.md 顶部 5 条上下文
+#   🔹 改动文件性质分类 + commit 主题推荐
+#   🔹 接口接入检测（grep diff 接口前缀）            ← 项目特定，按需改
+#   🔹 真机测启发式（grep diff 关键词）              ← 项目特定，按需改
+#
+# 退出码：
+#   0 成功
+#   1 用法错 / session 取不到
+#
+# LLM 拿到 brief 后：
+#   - 跳哪几步一目了然（"无相关条目" → 该步说"无变更"）
+#   - commit 主题模板已推荐（看 diff 性质 chore/feat/fix/docs/...）
+#   - 文件白名单已列好（Step 6 add 直接抄）
+#   - 接口 / 真机测 flag 已检测（项目特定，按需改）
+#
+# ⚠️ 项目特定段（接口前缀 / 真机 SDK 关键词 / 路径启发）下方有标注，
+#    换到别的项目时按自己的技术栈改 grep pattern。
+
+set -uo pipefail
+
+SESSION=""
+
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --session) SESSION="${2:?--session 后跟 session 名}"; shift 2 ;;
+    --session=*) SESSION="${1#--session=}"; shift ;;
+    --help|-h) sed -n '2,30p' "$0"; exit 0 ;;
+    *) echo "❌ 未知 flag: $1" >&2; exit 1 ;;
+  esac
+done
+
+# session 名兜底：tmux 当前
+if [[ -z "$SESSION" ]]; then
+  SESSION=$(tmux display-message -p '#{session_name}' 2>/dev/null || true)
+  if [[ -z "$SESSION" ]]; then
+    echo "❌ 取不到 session 名（不在 tmux 内 / 未 rename），请传 --session <name>" >&2
+    exit 1
+  fi
+fi
+
+XHM=${PROJECT_ROOT}
+RESUME=$XHM/docs/ai-workflow/resume_here.md
+PENDING_Q=$XHM/docs/ai-workflow/pending_questions.md
+PENDING_T=$XHM/docs/ai-workflow/pending_tests.md
+BOARD=$XHM/docs/ai-workflow/session_board.md
+CHANGES=$XHM/claude_changes.md
+
+echo "📊 收工前置摸排 — \`$SESSION\`"
+echo ""
+
+# ────────── 1. git status 改动文件清单 ──────────
+echo "🔹 git status 改动文件（commit 候选白名单）："
+status_out=$(${GIT_WRAPPER} status --porcelain 2>/dev/null || true)
+if [[ -z "$status_out" ]]; then
+  echo "  ✗ working tree clean（本会话可能没动代码 → /收工 Step 6 commit 跳过）"
+  STATUS_CLEAN=1
+else
+  echo "$status_out" | awk '{ printf "  %s\n", $0 }'
+  STATUS_CLEAN=0
+fi
+echo ""
+
+# 抽改动文件列表（不含 ??）
+modified_files=$(echo "$status_out" | awk '/^ ?[MARCD]/ { for (i=2; i<=NF; i++) printf "%s ", $i; print "" }' | tr -s ' ')
+untracked_files=$(echo "$status_out" | awk '/^\?\?/ { for (i=2; i<=NF; i++) printf "%s ", $i; print "" }' | tr -s ' ')
+all_files="$modified_files $untracked_files"
+
+# ────────── 2. 5 状态文件本会话相关条目命中 ──────────
+echo "🔹 状态文件本会话相关条目命中（grep \`$SESSION\`）："
+
+check_state_file() {
+  local name="$1"
+  local file="$2"
+  if [[ ! -f "$file" ]]; then
+    echo "  ⚠️  $name: 文件不存在"
+    return
+  fi
+  local hits
+  hits=$(grep -n -F "$SESSION" "$file" 2>/dev/null | head -5 || true)
+  if [[ -z "$hits" ]]; then
+    echo "  ✗ $name: 无相关条目"
+  else
+    echo "  ✅ $name 命中："
+    echo "$hits" | awk '{ printf "      %s\n", $0 }'
+  fi
+}
+
+check_state_file "resume_here.md" "$RESUME"
+check_state_file "pending_questions.md" "$PENDING_Q"
+check_state_file "pending_tests.md" "$PENDING_T"
+check_state_file "session_board.md" "$BOARD"
+echo ""
+
+# ────────── 3. claude_changes.md 顶部 5 条上下文 ──────────
+echo "🔹 claude_changes.md 顶部 5 条上下文（看本会话是不是该追加新条目）："
+if [[ -f "$CHANGES" ]]; then
+  awk '/^## [0-9]{4}-/ { n++; if (n > 5) exit; print }' "$CHANGES" | sed 's/^/  /'
+else
+  echo "  ⚠️  claude_changes.md 不存在"
+fi
+echo ""
+
+# ────────── 4. 改动文件性质分类 → commit 主题推荐 ──────────
+if (( STATUS_CLEAN == 0 )); then
+  echo "🔹 改动性质分类（commit 主题推荐）："
+  declare -A categories
+  for f in $all_files; do
+    [[ -z "$f" ]] && continue
+    # 去项目子目录前缀（git status 从仓根看，路径可能带子目录前缀）
+    f="${f#${PROJECT_SUBDIR}/}"
+    case "$f" in
+      scripts/*) categories[scripts]=1 ;;
+      .claude/commands/*) categories[sop]=1 ;;
+      docs/ai-workflow/*) categories[workflow]=1 ;;
+      docs/*) categories[docs]=1 ;;
+      lib/*test*|test/*) categories[test]=1 ;;
+      lib/*) categories[code]=1 ;;
+      CLAUDE.md|README.md|*.md) categories[docs]=1 ;;
+      assets/*) categories[assets]=1 ;;
+      ios/*|android/*) categories[native]=1 ;;
+      pubspec.*) categories[deps]=1 ;;
+      *) categories[other]=1 ;;
+    esac
+  done
+
+  for k in "${!categories[@]}"; do
+    case "$k" in
+      scripts) echo "  - scripts/* → chore(scripts) / chore(tools)" ;;
+      sop) echo "  - .claude/commands/* → chore(sop) / docs(sop)" ;;
+      workflow) echo "  - docs/ai-workflow/* → chore(workflow) / docs(workflow)" ;;
+      docs) echo "  - docs/* / *.md → docs / chore(docs)" ;;
+      code) echo "  - lib/* → feat / fix / refactor（看 diff 决定）" ;;
+      test) echo "  - test/* → test" ;;
+      assets) echo "  - assets/* → chore(assets)" ;;
+      native) echo "  - ios/* / android/* → chore(native) / fix(native)" ;;
+      deps) echo "  - pubspec.* → chore(deps)" ;;
+      other) echo "  - 其它 → 看 diff 决定" ;;
+    esac
+  done
+  echo ""
+
+  # 主推荐：单类 → 推荐对应；多类 → 看主要类
+  primary=""
+  if [[ -n "${categories[code]:-}" ]]; then primary="feat/fix/refactor: 看 diff 决定"
+  elif [[ -n "${categories[sop]:-}" ]]; then primary="chore(sop): ..."
+  elif [[ -n "${categories[scripts]:-}" ]]; then primary="chore(scripts): ..."
+  elif [[ -n "${categories[docs]:-}" ]]; then primary="docs: ..."
+  elif [[ -n "${categories[workflow]:-}" ]]; then primary="chore(workflow): ..."
+  else primary="chore: ..."
+  fi
+  echo "  ⇒ 推荐 commit 主题模板：$primary"
+  echo ""
+fi
+
+# ────────── 5. 接口接入检测（grep diff 接口前缀）──────────
+# ⚠️ 项目特定：下方接口前缀 pattern（/v3/ 等）是 demo 项目的后端约定，
+#    换到自己项目时改成你的 API 路径前缀；纯通用工具项目可整段删。
+echo "🔹 接口接入检测（grep diff 接口前缀）："
+if (( STATUS_CLEAN == 0 )) && [[ -n "$modified_files" ]]; then
+  api_hits=$(${GIT_WRAPPER} diff -- $modified_files 2>/dev/null | grep -E '^\+.*(/v3/|/app-v2/)' | head -3 || true)
+  if [[ -n "$api_hits" ]]; then
+    echo "  ✅ 检测到接口路径，Step 5 可能需要 append 接口测试报告："
+    echo "$api_hits" | awk '{ printf "      %s\n", $0 }'
+  else
+    echo "  ✗ 未检测到接口接入 → Step 5 跳过"
+  fi
+else
+  echo "  ✗ 无 modified 文件 → Step 5 跳过"
+fi
+echo ""
+
+# ────────── 6. 真机测启发式（grep diff 关键词）──────────
+# ⚠️ 项目特定：下方路径启发 + SDK 关键词是移动 App 项目（推送/相机/支付/原生）
+#    的真机回归触发器；换到 web / 后端 / 纯工具项目时按需改或整段删。
+echo "🔹 真机测启发式（grep 改动文件路径 + diff 关键词）："
+need_realdevice=0
+realdevice_reasons=()
+
+# 路径启发
+for f in $all_files; do
+  f="${f#${PROJECT_SUBDIR}/}"
+  case "$f" in
+    ios/*|android/*) need_realdevice=1; realdevice_reasons+=("native: $f") ;;
+    lib/net/*) need_realdevice=1; realdevice_reasons+=("net: $f（接口对接需真机回归）") ;;
+    *push*|*notification*) need_realdevice=1; realdevice_reasons+=("push: $f") ;;
+    *camera*|*video*|*media_kit*) need_realdevice=1; realdevice_reasons+=("camera/video: $f") ;;
+    *iap*|*pay*|*payment*) need_realdevice=1; realdevice_reasons+=("支付: $f") ;;
+  esac
+done
+
+# diff 关键词启发
+if (( STATUS_CLEAN == 0 )) && [[ -n "$modified_files" ]]; then
+  if ${GIT_WRAPPER} diff -- $modified_files 2>/dev/null \
+    | grep -qE '^\+.*(Push|Camera|VideoPlayer|RTMP|RTSP|iap_|Apple|Google Pay|MethodChannel)'; then
+    need_realdevice=1
+    realdevice_reasons+=("diff 命中真机 SDK 关键词")
+  fi
+fi
+
+if (( need_realdevice == 1 )); then
+  echo "  ✅ 可能需要真机测 → Step 2 pending_tests.md 登记："
+  for r in "${realdevice_reasons[@]}"; do
+    echo "      - $r"
+  done
+else
+  echo "  ✗ 纯文档/脚本/SOP/UI 静态改 → Step 2 跳过（除非有交互行为类改动 LLM 自判）"
+fi
+echo ""
+
+# ────────── 总结 ──────────
+echo "─────────────────────────────────────"
+echo "📌 SOP 走步建议（LLM 看 brief 决策）："
+echo "  Step 1 claude_changes.md → 有功能/Bug 修复（lib/*）才 append，scripts/SOP/docs 类跳过"
+if (( need_realdevice == 1 )); then
+  echo "  Step 2 pending_tests.md → 见上 ✅，登记真机测项"
+else
+  echo "  Step 2 pending_tests.md → 跳过"
+fi
+echo "  Step 3 resume_here.md → 看有没没干完，无残留就说\"无未完成\""
+echo "  Step 4 pending_questions.md → 看本会话有没要拍板的，无就说\"无待确认\""
+echo "  Step 5 接口测试报告 → 见上"
+if (( STATUS_CLEAN == 1 )); then
+  echo "  Step 6 commit → 跳过（working tree clean）"
+  echo "  Step 7 worker-finalize-board → 仅刷 board 时间戳 / 标 ⚪（无 commit）"
+else
+  echo "  Step 6 commit → 用上面推荐的 commit 主题模板 + 改动白名单"
+  echo "  Step 7 worker-finalize-board <session> --task '<...>' --status ⚪ --commit <hash> --summary '<...>' --notify"
+fi
+echo "  Step 8 主动问一句 → 必走"

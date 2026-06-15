@@ -1,0 +1,116 @@
+#!/bin/bash
+# talk — 跨对话短消息口语 wrapper（跟 tpush 互补）
+#
+# tpush 适合长 prompt 文件 / 任务派单（含 Step 0 撞框防呆）；
+# talk 适合短反馈 / 追问 / 通知一两句话，不带 Step 0。
+#
+# 用法：
+#   talk <session> "<msg>"        单行短消息
+#   talk -h | --help              本帮助
+#
+# 内部 = tmux send-keys -t <session> "<msg>" + sleep 0.3 + Enter，加防呆：
+#   - target 不存在 fail-fast
+#   - butler ambiguous（${SERVICE_SESSION} / 管家 / butler）→ 显式 ${BUTLER_SESSION}
+#     （治 raw -t ${SERVICE_SESSION} 走 active window 误推别的 window 输入框案例）
+#   - msg 含 \n → 拒绝（多行改 tpush <file>）
+#   - msg > 300 字 → 提示改 tpush 但继续执行
+#   - log audit $XHM_VAR/audit/talk.log（事后查谁推过啥）
+#
+# 跟 supervisor.md 同款分两步发：msg + sleep + Enter 分开（不连写），
+# 防 cc thinking 时 Enter 被吃掉 → paste 留输入框未 submit。
+#
+# Exit codes:
+#   0  推送成功
+#   1  参数错 / msg 含换行
+#   2  target session 不存在
+
+set -uo pipefail
+
+# ── resolve_target helper（与 tpush 同款）─────────────────────────────────
+
+XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
+mkdir -p "$XHM_VAR/audit" 2>/dev/null
+resolve_target() {
+  local input="$1"
+  # butler ambiguous → 显式锚 :butler
+  case "$input" in
+    ${SERVICE_SESSION}|管家|butler) echo "${BUTLER_SESSION}"; return 0 ;;
+  esac
+  # 已含 : → 原样
+  if [[ "$input" == *:* ]]; then
+    echo "$input"
+    return 0
+  fi
+  # 独立 session
+  if tmux has-session -t "$input" 2>/dev/null; then
+    echo "$input"
+    return 0
+  fi
+  # ${SERVICE_SESSION} window
+  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
+    echo "${SERVICE_SESSION}:$input"
+    return 0
+  fi
+  echo "$input"
+  return 1
+}
+
+if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
+  cat <<EOF
+用法: talk <session> "<msg>"
+  跨对话短消息口语（单行，含 backticks/中文/引号安全）
+
+跟 tpush 的区别：
+  tpush <s> <file>  — 长 prompt / 任务派单（含 Step 0 撞框防呆）
+  talk  <s> "<msg>" — 短反馈 / 追问 / 通知一两句话
+
+防呆：
+  - session 不存在 → fail-fast
+  - butler ambiguous（${SERVICE_SESSION} / 管家 / butler）→ 显式 ${BUTLER_SESSION}
+  - msg 含 \n → 拒（多行改 tpush）
+  - msg > 300 字 → 提示但继续
+
+例：
+  talk chore-runner "刚才 push 的 .prompts/foo.md 跑完告诉我"
+  talk butler "📢 some-worker /收工 完工 ⚪；可 kill"
+  talk ${SESSION_PREFIX}some-worker "你能把那个改回去吗"
+EOF
+  exit 1
+fi
+
+if [[ $# -lt 2 ]]; then
+  echo "❌ 用法: talk <session> \"<msg>\"" >&2
+  exit 1
+fi
+
+INPUT="$1"
+MSG="$2"
+
+# 拒多行
+if [[ "$MSG" == *$'\n'* ]]; then
+  echo "❌ msg 含换行 —— 多行内容请用 tpush <session> <file>" >&2
+  exit 1
+fi
+
+# 解析 target
+SESSION=$(resolve_target "$INPUT") || {
+  echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
+  exit 2
+}
+
+# msg 长度提醒
+msg_len=${#MSG}
+if (( msg_len > 300 )); then
+  echo "⚠️ msg ${msg_len} 字超 300 阈值 —— 长内容建议改 tpush <s> <file>（继续执行）" >&2
+fi
+
+# 发送：msg + sleep + Enter 分两步（教训：cc thinking 时
+# 连写 Enter 会被吃 → paste 留输入框未 submit）
+tmux send-keys -t "$SESSION" -- "$MSG"
+sleep 0.3
+tmux send-keys -t "$SESSION" Enter
+
+# audit log（best-effort，挂载失败不阻断）
+echo "$(date '+%F %T') talk $SESSION ${msg_len}c: ${MSG:0:80}" >> $XHM_VAR/audit/talk.log 2>/dev/null || true
+
+echo "✅ talk → $SESSION (${msg_len}c)"

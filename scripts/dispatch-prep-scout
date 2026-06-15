@@ -1,0 +1,258 @@
+#!/bin/bash
+# dispatch-prep-scout — /派单 Step 2 摸排 + Step 4 prompt 脚手架生成
+#
+# 输出刚性 4 段模板（用户原话 verbatim / 相关代码 / 大致意思 / 任务方向），跟 /派单 SOP
+# Step 4.2 一致。chore-runner 主体填 prompt，管家只做段内修正。
+#
+# 用法：
+#   dispatch-prep-scout --session <name> "<task description>"
+#   dispatch-prep-scout --session <name> --no-write "<task>"  仅扫不写 prompt 文件
+#   dispatch-prep-scout --session <name> --user-raw <file> "<task>"  把用户原话文件路径塞段 1
+#
+# 输出：
+#   stdout: 摸排报告（5 文件命中段 + flag 列表 + 重叠/并行警告）
+#   写盘:   .prompts/<session-name>.md 刚性 4 段骨架（chore-runner Edit 填段 1/3/4，
+#           段 2 路径已部分注入；管家 Step 4.4 段内修正）
+#
+# 退出码：
+#   0  成功
+#   1  用法错 / --session 缺失
+#   2  session 名 tmux 重名
+#   3  task 太空（< 5 字符）
+#
+# 检测的 4 类 flag（来自 /派单 Step 2 关键词检测段）：
+#   ⚠️ 以下 4 类 flag 的关键词是 demo 项目（移动 App + 后端接口 + Figma 设计稿）特定的，
+#      换到别的项目时按自己技术栈改 grep pattern + flag_notes 文案。
+#   跨 repo：外部 repo / 跨项目 / 后端 → 段 4 末尾注提示
+#   设计稿：Figma / 视觉 / UI / 界面 / 样式 → 段 4 末尾注 Phase 1 scout 提示
+#   接口：API / 接口 → 段 4 末尾注数据源隔离警告
+#   真机测试：iOS / Android / 真机 / 推送 / 摄像头 → 段 4 末尾注 pending_tests 提示
+#
+# 注意：4 类 flag 不另开段，flag 信息塞段 4 末尾"⚠️ 注意"行（不破段数限制）。
+
+set -uo pipefail
+
+SESSION=""
+NO_WRITE=0
+USER_RAW_FILE=""
+TASK=""
+
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --session) SESSION="${2:?--session 后跟 session 名}"; shift 2 ;;
+    --session=*) SESSION="${1#--session=}"; shift ;;
+    --no-write) NO_WRITE=1; shift ;;
+    --user-raw) USER_RAW_FILE="${2:?--user-raw 后跟用户原话文件路径}"; shift 2 ;;
+    --user-raw=*) USER_RAW_FILE="${1#--user-raw=}"; shift ;;
+    *) echo "❌ 未知 flag: $1" >&2; exit 1 ;;
+  esac
+done
+
+TASK="${1:-}"
+if [[ -z "$SESSION" ]]; then
+  echo "❌ 必须传 --session <name>（2-4 词 ASCII，tspawn 自动加 ${SESSION_PREFIX} 前缀）" >&2
+  echo "   用法: dispatch-prep-scout --session <name> \"<task description>\"" >&2
+  exit 1
+fi
+if [[ -z "$TASK" ]] || (( ${#TASK} < 5 )); then
+  echo "❌ task 描述太空（< 5 字符）：\"$TASK\"" >&2
+  exit 3
+fi
+
+# session 名 sanity（2-4 词 ASCII / 含前缀也兼容）
+short_name="${SESSION#${SESSION_PREFIX}}"
+if ! [[ "$short_name" =~ ^[a-z][a-z0-9-]+$ ]]; then
+  echo "❌ session 名非法（要小写 ASCII + 短横线，如 free-report-revamp）：$SESSION" >&2
+  exit 1
+fi
+
+# tmux 重名 check（带前缀去查，跟 tspawn 实际行为一致）
+full_session="${SESSION_PREFIX}${short_name}"
+if tmux has-session -t "$full_session" 2>/dev/null; then
+  echo "❌ tmux session 已存在：$full_session（换名或 tmux kill-session -t $full_session）" >&2
+  exit 2
+fi
+
+XHM=${PROJECT_ROOT}
+RESUME=$XHM/docs/ai-workflow/resume_here.md
+PENDING_Q=$XHM/docs/ai-workflow/pending_questions.md
+PENDING_T=$XHM/docs/ai-workflow/pending_tests.md
+BOARD=$XHM/docs/ai-workflow/session_board.md
+PROMPT_FILE=$XHM/.prompts/${short_name}.md
+
+# 抽 task 关键词（按字符分段 + 长度过滤，去停用词）
+keywords=$(echo "$TASK" | grep -oE '[a-zA-Z_/][a-zA-Z0-9_/.-]{2,}|[一-龥]{2,}' | sort -u)
+
+# ────────── flag 检测 ──────────
+# ⚠️ 项目特定：以下 4 个 grep pattern 是 demo 项目的术语，换项目按需改。
+FLAG_CROSS_REPO=0
+FLAG_FIGMA=0
+FLAG_API=0
+FLAG_DEVICE=0
+
+if echo "$TASK" | grep -qE 'server-ops|外部 ?repo|跨项目|跨 ?repo|后端调研'; then
+  FLAG_CROSS_REPO=1
+fi
+if echo "$TASK" | grep -qiE 'figma|设计稿|视觉|UI 改|界面|样式|视觉型'; then
+  FLAG_FIGMA=1
+fi
+if echo "$TASK" | grep -qE '接口|API|/api/|后端接口'; then
+  FLAG_API=1
+fi
+if echo "$TASK" | grep -qiE 'ios|android|真机|推送|摄像头|相机|蓝牙'; then
+  FLAG_DEVICE=1
+fi
+
+# ────────── 5 文件 grep 命中 ──────────
+hits_resume=""
+hits_pending_q=""
+hits_pending_t=""
+hits_board=""
+
+if [[ -f "$RESUME" ]]; then
+  for kw in $keywords; do
+    [[ ${#kw} -lt 3 ]] && continue
+    matched=$(grep -i -m3 -n "$kw" "$RESUME" 2>/dev/null || true)
+    if [[ -n "$matched" ]]; then
+      hits_resume+=$'\n'"  [$kw] $matched"
+    fi
+  done
+fi
+
+if [[ -f "$PENDING_Q" ]]; then
+  for kw in $keywords; do
+    [[ ${#kw} -lt 3 ]] && continue
+    matched=$(grep -i -m2 -n "$kw" "$PENDING_Q" 2>/dev/null || true)
+    if [[ -n "$matched" ]]; then
+      hits_pending_q+=$'\n'"  [$kw] $matched"
+    fi
+  done
+fi
+
+if [[ -f "$PENDING_T" ]]; then
+  for kw in $keywords; do
+    [[ ${#kw} -lt 3 ]] && continue
+    matched=$(grep -i -m2 -n "$kw" "$PENDING_T" 2>/dev/null || true)
+    if [[ -n "$matched" ]]; then
+      hits_pending_t+=$'\n'"  [$kw] $matched"
+    fi
+  done
+fi
+
+if [[ -f "$BOARD" ]]; then
+  hits_board=$(awk '
+    /^## 活跃对话/ { in_active=1; next }
+    /^## 历史活跃/ { in_active=0 }
+    in_active && /^\| `/ { print "  " $0 }
+  ' "$BOARD")
+fi
+
+# ────────── 摸排报告（stdout）──────────
+echo "🔍 dispatch-prep-scout — session=${full_session}"
+echo "Task: ${TASK}"
+echo ""
+
+echo "📁 关键词（自动抽取）："
+echo "$keywords" | head -10 | sed 's/^/  - /'
+echo ""
+
+echo "🚩 检测到 flag（会塞段 4 末尾"⚠️ 注意"行，不另开段）："
+(( FLAG_CROSS_REPO == 1 )) && echo "  - 跨 repo（外部 repo / server-ops）→ 段 4 注 milestone board upsert"
+(( FLAG_FIGMA == 1 )) && echo "  - Figma / 视觉型 → 段 4 注 Phase 1 必走 scout + 找用户要 node-id"
+(( FLAG_API == 1 )) && echo "  - 接口 → 段 4 注数据源隔离警告"
+(( FLAG_DEVICE == 1 )) && echo "  - iOS/Android/真机 → 段 4 注 pending_tests 登记必走"
+(( FLAG_CROSS_REPO + FLAG_FIGMA + FLAG_API + FLAG_DEVICE == 0 )) && echo "  - 无（普通任务）"
+echo ""
+
+if [[ -n "$hits_resume" ]]; then
+  echo "⚠️  resume_here.md 命中（可能跟现有未完任务重叠）：${hits_resume}"
+  echo ""
+fi
+
+if [[ -n "$hits_pending_q" ]]; then
+  echo "❓ pending_questions.md 命中（可能涉及未答问题）：${hits_pending_q}"
+  echo ""
+fi
+
+if [[ -n "$hits_pending_t" ]]; then
+  echo "🧪 pending_tests.md 命中（可能涉及未测改动）：${hits_pending_t}"
+  echo ""
+fi
+
+if [[ -n "$hits_board" ]]; then
+  echo "👥 当前活跃对话（race / 冲突检查）："
+  echo "$hits_board"
+  echo ""
+fi
+
+# ────────── 写 prompt 骨架（刚性 4 段）──────────
+if (( NO_WRITE == 0 )); then
+  mkdir -p "$XHM/.prompts"
+
+  # 段 1 默认 stub；--user-raw 提供文件时灌入实际原话
+  user_raw_stub="<TODO chore-runner 把 brief 里「任务（用户原话 verbatim）」段一字不改粘贴到这里；多句保留多句>"
+  if [[ -n "$USER_RAW_FILE" && -f "$USER_RAW_FILE" ]]; then
+    user_raw_stub=$(awk 'NF { print "> " $0; next } { print ">" }' "$USER_RAW_FILE")
+  fi
+
+  # 段 4 flag 注意行（不另开段，作为段 4 末尾 "⚠️ 注意" 列表行注入）
+  # ⚠️ 项目特定：以下文案是 demo 项目的约定（接口数据隔离 / figma-mcp / 真机桥接等），
+  #    换项目时按自己的工程约定改。
+  flag_notes=""
+  (( FLAG_CROSS_REPO == 1 )) && flag_notes+=$'\n- ⚠️ 跨 repo（本仓之外）：本 repo 不会有 commit → 触发不了自动 board upsert，milestone 时手动 `'"${GIT_WRAPPER}"' add-commit docs/ai-workflow/session_board.md -m "chore(board): <session> milestone"`'
+  (( FLAG_API == 1 )) && flag_notes+=$'\n- ⚠️ 接口：注意成功码 / 鉴权头 / 数据源隔离约定（项目特定，详见项目 CLAUDE.md 接口段）'
+  (( FLAG_FIGMA == 1 )) && flag_notes+=$'\n- ⚠️ Figma / 视觉型：管家要找用户拿 Figma node-id；用 figma-mcp，不用 Python / Node 解析；**必走** Phase 1 scout → Phase 2 propose → Phase 3 用户确认 → Phase 4 implement'
+  (( FLAG_DEVICE == 1 )) && flag_notes+=$'\n- ⚠️ 真机 / 设备：当场没法测 → 改完登记 `docs/ai-workflow/pending_tests.md`（项目特定的真机桥接 / 编译验证手段见项目 CLAUDE.md）'
+
+  cat > "$PROMPT_FILE" <<EOF
+**Step 0（必须先做）：** \`/rename ${full_session}\`
+
+**Step 0.5：** 检查 \`docs/ai-workflow/session_board.md\` 自己那一行（tspawn 已 board_register，常态已有占位"待补 worker 摸排"；Phase 1 摸排完用 \`Edit\` 把 task 字段改成真实描述）
+
+---
+
+## 1. 用户原话（verbatim，禁止改写 / 总结 / 评价）
+
+${user_raw_stub}
+
+## 2. 相关文档或代码
+
+<TODO chore-runner 补全文件路径，只列路径不评价。脚本已根据 task 关键词扫到以下命中可作为起点：>
+
+$(if [[ -n "$hits_resume" ]]; then echo "<!-- resume_here.md 命中：${hits_resume} -->"; fi)
+$(if [[ -n "$hits_pending_q" ]]; then echo "<!-- pending_questions.md 命中：${hits_pending_q} -->"; fi)
+$(if [[ -n "$hits_pending_t" ]]; then echo "<!-- pending_tests.md 命中：${hits_pending_t} -->"; fi)
+
+- <TODO 列模块主 logic / 跨模块入口 / 相关 model / 路由 / mock 数据等>
+- <TODO 例：\`lib/pages/xxx/xxx_logic.dart\`>
+- <TODO 例：\`lib/common/xxx_entry.dart\`>
+
+## 3. 相关文档代码的大致意思
+
+<TODO chore-runner 对段 2 列的文件做 3-5 句事实性描述（"这个 logic 管什么状态" / "这份文档 propose 了什么方案"），只描述现状，不评价 / 不简化 / 不给方案>
+
+- <TODO 例：\`xxx_logic.dart\` 管 A → B → C 3 个 phase 状态>
+- <TODO 例：\`xxx_entry.dart\` 暴露静态 \`start()\`，被 3 处调用>
+
+## 4. 任务的大致方向
+
+<TODO chore-runner 根据**段 1 用户原话**列方向，不替用户拍板、不简化要求、不"评估后"改方向。模糊或多解时**列多个候选**让 worker Phase 1 跟用户对齐>
+
+- <TODO 例：按用户原话「xxx 分 A 和 B 两份」做 2 份分体>
+- <TODO 例：A/B 候选用户没明说 → 列 2-3 个候选让 worker Phase 1 propose 给用户拍板>
+- <TODO 例：不做用户没要求的事（不加分级 / 不加容忍漂移 / 不动 SOP）>
+${flag_notes}
+
+---
+
+> **chore-runner 边界硬约束**（详 \`.claude/commands/派单.md\` Step 4.2）：以上 4 段是 prompt **全部内容**，**不允许再加**「背景」「步骤」「已知坑」「约束」「涉及文件」「收尾」等任何段。worker 的步骤 / 约束 / 已知坑由 worker 自己 Phase 1 摸排时跟用户对齐 + 读 CLAUDE.md 自动获取（git / commit / author / 目录约定 / 收尾走 /盘点 等通用规则**不要重复**写）。
+EOF
+
+  echo "✅ prompt 4 段骨架已写：$PROMPT_FILE"
+  echo "   chore-runner 下一步："
+  echo "     1. Edit 填段 1（用户原话 verbatim，从 brief 复制）/ 段 2（补全文件路径）/ 段 3（事实描述）/ 段 4（任务方向候选）"
+  echo "     2. \`tpush ${BUTLER_SESSION}\` 4 行摘要回报（详 /派单 SOP Step 4.3）"
+  echo "   管家收到摘要后做 Step 4.4 段内修正 → Step 6 \`tspawn --task \"<task>\" ${short_name} $PROMPT_FILE\`"
+else
+  echo "ℹ️  --no-write 模式：未写 prompt 文件，仅输出摸排报告"
+fi

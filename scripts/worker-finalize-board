@@ -1,0 +1,226 @@
+#!/bin/bash
+# worker-finalize-board — /收工 Step 7.5+7.6 + /盘点 Step 1.5+1.6 一行替代
+#
+# 替代 worker cc 手动跑两步：
+#   1) Edit session_board.md 找本行 → 改 4 列（task / time / status / remark）
+#   2) Edit notifications.md → 顶部插一行（必须紧跟 marker 下方，daemon awk 取首条）
+#
+# 用法：
+#   worker-finalize-board <session> --task "<desc>" [--status 🟢|🟡|🔴|⚫|⚪]
+#                                   [--commit <hash>] [--summary "<一句话>"]
+#                                   [--jsonl <prefix>] [--notify]
+#                                   [--no-board] [--dry-run]
+#
+# 典型场景：
+#   /盘点 Step 1.5（中场进度）：
+#     worker-finalize-board $sess --task "任务描述" --status 🟢
+#   /盘点 Step 1.6（带 commit + push 通知）：
+#     worker-finalize-board $sess --task "任务描述" --status 🟢 --commit abc1234 \
+#                                 --summary "本次进展一句话" --notify
+#   /收工 Step 7.5+7.6（完工分支）：
+#     worker-finalize-board $sess --task "任务描述" --status ⚪ --commit abc1234 \
+#                                 --summary "完工一句话" --notify
+#   /收工 Step 7.5（没干完，挂起）：
+#     worker-finalize-board $sess --task "任务描述" --status 🟡
+#
+# 行为：
+#   - 活跃段无本 session → 自动 board_register（要求 --task 给）
+#   - 活跃段有 → upsert 4 列（time 总刷成 now / status & task & remark 按 flag 改）
+#   - --status ⚪ + --commit + --summary → remark = `<hash>`; <summary>（覆盖）
+#   - --notify → notifications.md 顶部 prepend；要求 --commit + --summary
+#   - 时间戳一律 `date '+%Y-%m-%d %H:%M'` 取（CLAUDE.md「⏰ 时间戳必须 date 取」段强约束）
+#   - Edit-only（不 commit）；piggyback 模式由下次业务 commit 自动 sweep
+#
+# 输出：
+#   ✅ board: <session> upsert (status=⚪ time=2026-06-09 14:23 task="..." remark="...")
+#   ✅ notifications: prepended (- 2026-06-09 14:23 | `sess` | `hash` | summary)
+#   ℹ️  board: <session> 已是同状态，跳过（race 防护）
+#   ❌ <错误>
+
+set -uo pipefail
+
+source ${PROJECT_ROOT}/scripts/butler-helpers.sh
+
+BOARD=${PROJECT_ROOT}/docs/ai-workflow/session_board.md
+NOTIFS=${PROJECT_ROOT}/docs/ai-workflow/notifications.md
+
+SESSION=""
+TASK=""
+STATUS=""
+COMMIT=""
+SUMMARY=""
+JSONL=""
+NOTIFY=0
+NO_BOARD=0
+DRY_RUN=0
+
+# ────────── 参数解析 ──────────
+_need_val() {
+  local flag="$1" val="${2:-}"
+  if [[ -z "$val" || "$val" == --* ]]; then
+    echo "❌ $flag 需要值" >&2; exit 1
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --task) _need_val "$1" "${2:-}"; TASK="$2"; shift 2 ;;
+    --status) _need_val "$1" "${2:-}"; STATUS="$2"; shift 2 ;;
+    --commit) _need_val "$1" "${2:-}"; COMMIT="$2"; shift 2 ;;
+    --summary) _need_val "$1" "${2:-}"; SUMMARY="$2"; shift 2 ;;
+    --jsonl) _need_val "$1" "${2:-}"; JSONL="$2"; shift 2 ;;
+    --notify) NOTIFY=1; shift ;;
+    --no-board) NO_BOARD=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --help|-h)
+      sed -n '2,40p' "$0"
+      exit 0
+      ;;
+    --*) echo "❌ 未知 flag: $1" >&2; exit 1 ;;
+    *)
+      if [[ -z "$SESSION" ]]; then
+        SESSION="$1"
+        shift
+      else
+        echo "❌ 多余位置参数: $1" >&2; exit 1
+      fi
+      ;;
+  esac
+done
+
+if [[ -z "$SESSION" ]]; then
+  echo "❌ 缺 <session>" >&2
+  echo "用法: worker-finalize-board <session> --task '<desc>' [--status 🟢|🟡|🔴|⚫|⚪] ..." >&2
+  exit 1
+fi
+
+# --notify 需要 --commit + --summary
+if (( NOTIFY == 1 )); then
+  if [[ -z "$COMMIT" || -z "$SUMMARY" ]]; then
+    echo "❌ --notify 需要 --commit + --summary（否则没法生成通知行）" >&2
+    exit 1
+  fi
+fi
+
+# status emoji → 完整状态文本 映射
+status_text=""
+case "$STATUS" in
+  "") status_text="" ;;
+  🟢) status_text="🟢 active" ;;
+  🟡) status_text="🟡 等用户" ;;
+  🔴) status_text="🔴 待收工" ;;
+  ⚫) status_text="⚫ blocked" ;;
+  ⚪) status_text="⚪ 已完工" ;;
+  *) echo "❌ 未知 status: $STATUS（仅支持 🟢/🟡/🔴/⚫/⚪）" >&2; exit 1 ;;
+esac
+
+NOW=$(date '+%Y-%m-%d %H:%M')
+
+# ────────── 板 upsert ──────────
+if (( NO_BOARD == 0 )); then
+  # 抽活跃段本 session 那行
+  existing=$(awk '/^## 活跃对话/,/^## 历史活跃/' "$BOARD" 2>/dev/null \
+    | grep -m1 -F "\`$SESSION\`" || true)
+
+  if [[ -z "$existing" ]]; then
+    # 新注册：必须给 --task
+    if [[ -z "$TASK" ]]; then
+      echo "❌ $SESSION 不在活跃段，需要 --task 才能新注册" >&2
+      exit 1
+    fi
+    if (( DRY_RUN == 1 )); then
+      echo "DRY board: register $SESSION task='$TASK' status='${status_text:-🟢 active}' jsonl='${JSONL:-待补}'"
+    else
+      # 用 board_register 函数注册（含 race 防护 + Edit-only）
+      out=$(board_register "$SESSION" "$TASK" "${JSONL:-待补}" 2>&1)
+      echo "$out"
+      # 注册完默认状态 🟢 active；如果 --status 是别的 → 再 upsert 一次刷状态
+      if [[ -n "$status_text" && "$status_text" != "🟢 active" ]]; then
+        # fall through 走 upsert 逻辑
+        existing=$(awk '/^## 活跃对话/,/^## 历史活跃/' "$BOARD" 2>/dev/null \
+          | grep -m1 -F "\`$SESSION\`" || true)
+      fi
+    fi
+  fi
+
+  # upsert（active 段已有本 session）
+  if [[ -n "$existing" ]]; then
+    # 拆 5 字段：| `name` | task | time | status | remark |
+    old_task=$(echo "$existing" | awk -F' \\| ' '{ print $2 }')
+    old_remark=$(echo "$existing" | awk -F' \\| ' '{ sub(/ \|$/, "", $5); print $5 }')
+
+    new_task="${TASK:-$old_task}"
+    new_status="${status_text:-$(echo "$existing" | awk -F' \\| ' '{ print $4 }')}"
+    new_remark="$old_remark"
+
+    # ⚪ 完工 + commit + summary → 覆盖 remark 为 commit + summary
+    if [[ "$STATUS" == "⚪" && -n "$COMMIT" && -n "$SUMMARY" ]]; then
+      new_remark="\`$COMMIT\`; $SUMMARY"
+    fi
+
+    new_row="| \`$SESSION\` | $new_task | $NOW | $new_status | $new_remark |"
+
+    if (( DRY_RUN == 1 )); then
+      echo "DRY board: upsert"
+      echo "  OLD: $existing"
+      echo "  NEW: $new_row"
+    else
+      tmp=$(mktemp)
+      awk -v session="$SESSION" -v new_row="$new_row" '
+        $0 ~ "^\\| `" session "` \\|" { print new_row; next }
+        { print }
+      ' "$BOARD" > "$tmp" && mv "$tmp" "$BOARD"
+      echo "✅ board: $SESSION upsert (status=$new_status time=$NOW)"
+    fi
+  fi
+fi
+
+# ────────── notifications append ──────────
+if (( NOTIFY == 1 )); then
+  notif_line="- $NOW | \`$SESSION\` | \`$COMMIT\` | $SUMMARY"
+
+  if (( DRY_RUN == 1 )); then
+    echo "DRY notifications: prepend"
+    echo "  $notif_line"
+  else
+    # 找「## 通知流」段 → marker 行 → 空行 → 第一个 - 条目前插入
+    # 关键：必须真成为第一条（sentinel daemon awk 取首条）
+    if ! grep -q "^## 通知流" "$NOTIFS"; then
+      echo "❌ notifications.md 没找到「## 通知流」section header" >&2
+      exit 1
+    fi
+
+    tmp=$(mktemp)
+    awk -v line="$notif_line" '
+      BEGIN { inserted = 0 }
+      /^## 通知流/ {
+        print
+        in_section = 1
+        next
+      }
+      in_section && !inserted && /^- [0-9]{4}-/ {
+        # 第一个真正的通知条目前插（不加空行，保持条目连续）
+        print line
+        inserted = 1
+        in_section = 0
+        print
+        next
+      }
+      { print }
+      END {
+        if (in_section && !inserted) {
+          # 兜底：section 内没找到任何 - 条目，section 末尾追加
+          print line
+        }
+      }
+    ' "$NOTIFS" > "$tmp" && mv "$tmp" "$NOTIFS"
+
+    echo "✅ notifications: prepended"
+    echo "   $notif_line"
+  fi
+fi
+
+# ────────── sentinel unregister 已删 ──────────
+# tmux 名作 watchlist 真相后，worker 完工通常 kill-session（kill-worker 调用），
+# daemon discover_workers 自然找不到此 session，无需显式 unregister。
+# 真没 kill 而想让 daemon 停监督，手动 tmux rename-session 剥 `-L<n>-F<n>` 后缀即可。

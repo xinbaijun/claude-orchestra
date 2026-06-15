@@ -1,0 +1,196 @@
+#!/bin/bash
+# scripts/peek — /peek（巡视）主体逻辑封装
+#
+# 治 cc parser quirk —— /peek 当前由 cc 按 SOP 跑 3-4 坨 bash
+# （for loop / pipe / heredoc），每坨都撞 cc parser quirk → 每次 /peek
+# 弹 2-3 次权限框。封装成单脚本一行调用同 jsonl-status / sentinel 模式，
+# cc 只跑 `peek` 拿全部数据 + 解读 + 写报告。
+#
+# 用法：
+#   peek                    默认只巡视 ${SESSION_PREFIX} 前缀 session（过滤掉别人的 tmux session）
+#   peek --all              显示所有 session（包括非 ${SESSION_PREFIX} 前缀的）
+#   peek <session>          单 session 简化（只输出 capture + jsonl-status）
+#   peek --no-drift         跳过板漂 check
+#   peek --no-commit        跳过 butler dirty check
+#   peek -h | --help        usage
+#
+# 共享 tmux server 时（root 账户上可能有别人的 tmux session），默认按
+# ^${SESSION_PREFIX} 前缀过滤；${SERVICE_SESSION} 容器（管家 + chore-runner +
+# chore-monitor 3 window）字面量也算命中。加 --all flag 跳过过滤显示全部。
+
+set -uo pipefail
+
+EXCLUDE_SESSION="${EXCLUDE_SESSION:-${SERVICE_SESSION}}"
+BOARD=${PROJECT_ROOT}/docs/ai-workflow/session_board.md
+SHOW_DRIFT=1
+SHOW_COMMIT=1
+SHOW_ALL=0
+SINGLE_SESSION=""
+CAP_LINES=50          # 每 worker capture-pane 取末 N 行（--brief 降到 15）
+
+usage() {
+  cat <<EOF
+用法：peek [session] [--all] [--brief] [--no-drift] [--no-commit]
+  peek                    默认只巡视 ${SESSION_PREFIX} 前缀 session（capture 末 50 行）
+  peek --brief            capture 段降到末 15 行（治 fleet 大时 capture 占 88% 噪音；
+                          结构化段 jsonl/drift/token/memory 不变；/peek 状态展示推荐）
+  peek --all              显示所有 session（包括非 ${SESSION_PREFIX} 前缀的）
+  peek <session>          单 session 简化（只 capture + jsonl-status）
+  peek --no-drift         跳过板漂 check
+  peek --no-commit        跳过 butler dirty check
+环境变量：
+  EXCLUDE_SESSION         排除的服务容器 session 名（默认 ${SERVICE_SESSION}）
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --all)       SHOW_ALL=1; shift ;;
+    --brief)     CAP_LINES=15; shift ;;
+    --no-drift)  SHOW_DRIFT=0; shift ;;
+    --no-commit) SHOW_COMMIT=0; shift ;;
+    -h|--help)   usage; exit 0 ;;
+    -*)          echo "未知 flag: $1" >&2; usage >&2; exit 1 ;;
+    *)           SINGLE_SESSION="$1"; shift ;;
+  esac
+done
+
+# 默认按 ${SESSION_PREFIX} 前缀过滤；--all 时不过滤显示全部
+prefix_filter() {
+  if (( SHOW_ALL == 1 )); then
+    cat
+  else
+    grep -E "^(${SESSION_PREFIX}|${SERVICE_SESSION}$)"
+  fi
+}
+
+# Step 1: 拿 sessions 列表
+if [[ -n "$SINGLE_SESSION" ]]; then
+  sessions="$SINGLE_SESSION"
+else
+  sessions=$(tmux ls 2>/dev/null | grep -v "^${EXCLUDE_SESSION}:" | cut -d: -f1 | prefix_filter)
+fi
+
+# Service worker 列表（${SERVICE_SESSION} 内 3 个 window：butler + 2 service worker）
+SERVICE_WORKERS=(butler chore-runner chore-monitor)
+
+# Step 2: capture-pane 每 worker 末 50 行（60 行 buffer 取末 50 行；butler /peek +
+# chore-monitor cron /peek 复用同一份 peek 输出，drift 检测 + 完工字样捕捉度 +
+# 状态判断都受益）
+echo "=== capture-pane ==="
+for s in $sessions; do
+  echo "----- $s -----"
+  if tmux list-windows -t "$s" 2>/dev/null | grep -qE '^[0-9]+: '; then
+    # 多 window session → 抓 :0
+    tmux capture-pane -t "${s}:0" -p -S -60 2>/dev/null | tail -"$CAP_LINES"
+  else
+    tmux capture-pane -t "$s" -p -S -60 2>/dev/null | tail -"$CAP_LINES"
+  fi
+done
+
+# 单 session 模式不带 service worker（轻量）
+if [[ -z "$SINGLE_SESSION" ]]; then
+  echo ""
+  echo "----- service workers (${SERVICE_SESSION}:butler / chore-runner / chore-monitor) -----"
+  for w in "${SERVICE_WORKERS[@]}"; do
+    echo "----- ${SERVICE_SESSION}:$w -----"
+    if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$w"; then
+      tmux capture-pane -t "${SERVICE_SESSION}:$w" -p -S -60 2>/dev/null | tail -"$CAP_LINES"
+    else
+      echo "(window not found)"
+    fi
+  done
+fi
+
+# Step 3: jsonl-status
+echo ""
+echo "=== jsonl-status ==="
+if [[ -n "$SINGLE_SESSION" ]]; then
+  jsonl-status "$SINGLE_SESSION" 2>/dev/null
+else
+  jsonl-status 2>/dev/null
+  echo ""
+  echo "service workers (${SERVICE_SESSION}):"
+  # tail -n +3 skip 表头两行（主表已打过）
+  jsonl-status ${SERVICE_SESSION}:butler ${SERVICE_SESSION}:chore-runner ${SERVICE_SESSION}:chore-monitor 2>/dev/null | tail -n +3
+fi
+
+# 单 session 模式不跑板漂 + dirty check（轻量）
+if [[ -n "$SINGLE_SESSION" ]]; then exit 0; fi
+
+# Step 4: 板漂 check（TMUX vs BOARD 集合 diff）
+if (( SHOW_DRIFT == 1 )); then
+  echo ""
+  echo "=== board drift check ==="
+  TMUX_SET=$(tmux ls 2>/dev/null | grep -v "^${EXCLUDE_SESSION}:" | cut -d: -f1 | prefix_filter | sed 's/-watched$//' | sort -u)
+  # BOARD_SET: 活跃对话段反引号包的 session 名
+  BOARD_SET=$(awk '/^## 活跃对话$/,/^## 历史活跃$/' "$BOARD" 2>/dev/null \
+    | grep -oP '`\K[a-z][a-z0-9-]+(?=`)' | sort -u)
+  echo "TMUX - BOARD (异常 A — tmux 有但 board 没自注册):"
+  comm -23 <(echo "$TMUX_SET") <(echo "$BOARD_SET") | head -10 | sed 's/^/  - /'
+  echo "BOARD - TMUX (异常 B — board 仍在但 tmux 已 kill):"
+  comm -13 <(echo "$TMUX_SET") <(echo "$BOARD_SET") | head -10 | sed 's/^/  - /'
+fi
+
+# Step 5: butler_decisions dirty check
+if (( SHOW_COMMIT == 1 )); then
+  echo ""
+  echo "=== butler_decisions dirty check ==="
+  if ${GIT_WRAPPER} status --porcelain 2>&1 | grep -q "docs/ai-workflow/butler_decisions.md"; then
+    echo "dirty"
+  else
+    echo "clean"
+  fi
+fi
+
+# Step 5.5: cc 上下文 token（cc-context-token）
+# 显式展示每个对话真实上下文规模 = cc footer `new task? /clear to save Nk tokens`。
+# 数据源 = sentinel-daemon 写的 state.json（ctx_token_k + ctx_token_ts，保留上次值 +
+# 新鲜度），不重新 capture。比 Step 6 的 rss 进程物理内存靠谱。
+echo ""
+echo "=== cc 上下文 token（footer /clear to save Nk，比内存靠谱）==="
+STATE_FILE=${PROJECT_ROOT}/var/sentinel/state.json
+if [[ -f "$STATE_FILE" ]]; then
+  CTX_NOW=$(date +%s)
+  # 有值的：按 token 从大到小（大头在上），floor 取整 + 新鲜度标记
+  jq -r --argjson now "$CTX_NOW" '
+    .workers
+    | map(select(.ctx_token_k != null))
+    | sort_by(-.ctx_token_k)
+    | .[]
+    | (.session | sub(":[0-9]+$";"")) as $s
+    | (((($now) - (.ctx_token_ts // 0)) / 60 | floor)) as $age
+    | "\(.ctx_token_k | floor)k\t\($s)\t\(if $age <= 0 then "(新鲜)" else "(\($age)m 前)" end)"
+  ' "$STATE_FILE" 2>/dev/null | awk -F'\t' '{printf "  %-8s %-42s %s\n", $1, $2, $3}'
+  # 没抓到 footer 的也列（让用户知道是"footer 当前没显示"不是漏了）
+  jq -r '.workers | map(select(.ctx_token_k == null)) | .[] | (.session | sub(":[0-9]+$";""))' "$STATE_FILE" 2>/dev/null \
+    | awk '{printf "  %-8s %-42s %s\n", "—", $1, "(footer 当前未显示，无保留值)"}'
+else
+  echo "  (state.json 不存在，sentinel daemon 可能没跑)"
+fi
+
+# Step 6: cc memory（每 worker pid/RSS/etime + 总计 GB）
+echo ""
+echo "=== cc memory ==="
+echo "rss_mb  session:window                              pid    etime"
+for s in $(tmux ls -F '#{session_name}' 2>/dev/null); do
+  tmux list-windows -t "$s" -F "#{session_name}:#{window_name} #{pane_tty}" 2>/dev/null
+done | while read sess_win tty; do
+  tty_short=${tty#/dev/}
+  # comm=claude 优先；fallback args grep claude
+  pid=$(ps -t "$tty_short" -o pid=,comm= 2>/dev/null | awk '$2=="claude"{print $1; exit}')
+  if [[ -z "$pid" ]]; then
+    pid=$(ps -t "$tty_short" -o pid=,args= 2>/dev/null | awk '/claude/{print $1; exit}')
+  fi
+  if [[ -n "$pid" ]]; then
+    rss=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')
+    etime=$(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ')
+    rss_mb=$((rss/1024))
+    printf "%5sMB  %-43s %-6s %s\n" "$rss_mb" "$sess_win" "$pid" "$etime"
+  fi
+done | sort -nr | head -25
+
+# 总计 GB（包含管家 / chore-runner / chore-monitor，全 fleet 视图）
+total_rss=$(ps -eo rss,comm 2>/dev/null | awk '$2=="claude"{sum+=$1} END {printf "%.2f GB", sum/1024/1024}')
+echo ""
+echo "total cc fleet: $total_rss"
