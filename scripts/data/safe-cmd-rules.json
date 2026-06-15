@@ -130,7 +130,7 @@
     }
   ],
   "bounded_paths": {
-    "_doc": "safe 前缀：mv/cp/mkdir/rmdir 的 src/dst 必须以这些之一开头才算 safe。模板默认前缀，按项目实际目录在 init.sh 调整。",
+    "_doc": "safe 前缀：mv/cp/mkdir/rmdir 的 src/dst 必须以这些之一开头才算 safe。模板默认前缀，按项目实际目录调整。",
     "prefixes": [
       "docs/",
       "${PROJECT_ROOT}/docs/",

@@ -272,7 +272,7 @@ echo "   attach: tmux attach -t $SESSION  (或新终端窗口跑这条)"
 if (( NO_BOARD == 0 )); then
   task_desc="${TASK:-待补 worker 摸排}"
   if command -v board_register >/dev/null 2>&1; then
-    # board_register 函数（/usr/local/bin/board_register launcher 已就绪）
+    # board_register 函数（已在 PATH，via orchestra-env）
     if board_register "$SESSION" "$task_desc" "待补" 2>&1 | sed 's/^/   /'; then
       echo "✅ board_register 落地（Edit-only，等下次业务 commit piggyback）"
     else

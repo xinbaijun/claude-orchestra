@@ -22,7 +22,7 @@
 #   - board 写入用 awk + tmp + mv 原子，避免 race 半写入
 #   - summary 含 backticks / 中文 / 引号 → awk -v 传字符串，不走 shell 二次解析
 #
-# 入口脚本（/usr/local/bin/butler_commit 等）通过 source 本文件 + 调函数实现。
+# 入口脚本（butler_commit 等）通过 source 本文件 + 调函数实现。
 
 # --- orchestra-env: 运行时配置探测（PROJECT_ROOT/CLI_CMD/... + scripts/ 入 PATH）---
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/orchestra-env.sh"

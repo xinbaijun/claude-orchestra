@@ -2,15 +2,14 @@
 # chore-monitor-notify-butler — 推通知到管家 cc (${BUTLER_SESSION})
 #
 # 替代 chore-monitor SOP 原 push 管家 inline bash（mktemp + load-buffer + paste-buffer + Enter）
-# 含节流 + 各 type 对应的节流窗口（60s / 24h / 1h / 6h / 60min）
+# 含节流 + 各 type 对应的节流窗口（60s / 24h / 6h / 60min）
 #
 # 用法：chore-monitor-notify-butler <type> <session> <message>
 #   type:
 #     danger        — 例外 ① 危险撞框（60s 节流，key=session:danger:<msg-hash>）
 #     idle-72h      — 例外 ② idle > 72h（24h 节流，key=session:idle-72h）
-#     sshfs-1h      — 例外 ③ sshfs 断 > 1h（1h 节流，key=session:sshfs）
-#     cc-crash      — 例外 ④ cc 死了（6h 节流，key=session:cc-crash）
-#     mcp-failed    — 例外 ⑤ MCP failed（60min 节流，key=session:mcp:<server-list>）
+#     cc-crash      — 例外 ③ cc 死了（6h 节流，key=session:cc-crash）
+#     mcp-failed    — 例外 ④ MCP failed（60min 节流，key=session:mcp:<server-list>）
 #
 # 输出：stdout 一行
 #   PUSHED        — 真的 paste-buffer + Enter 推了
@@ -48,7 +47,6 @@ MSG="$3"
 case "$TYPE" in
   danger)     WINDOW_SEC=60 ;;
   idle-72h)   WINDOW_SEC=86400 ;;
-  sshfs-1h)   WINDOW_SEC=3600 ;;
   cc-crash)   WINDOW_SEC=21600 ;;
   mcp-failed) WINDOW_SEC=3600 ;;
   *)

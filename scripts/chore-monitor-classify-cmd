@@ -19,7 +19,7 @@
 #
 # 数据源：scripts/data/safe-cmd-rules.json（jq 解析）
 #   注：JSON 里 bounded_paths.prefixes / 部分 regex 含 ${PROJECT_ROOT} / ${GIT_WRAPPER}
-#       占位，由 init.sh sed 替换成本项目真实值，本脚本运行时已是字面量。
+#       由 scripts/orchestra-env.sh 在运行时 export，本脚本顶部 source 后即解析。
 #
 # 单测：scripts/test/chore-monitor-classify-cmd.test.sh（50+ case）
 

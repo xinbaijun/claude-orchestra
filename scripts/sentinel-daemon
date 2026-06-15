@@ -41,19 +41,6 @@ log_line() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
 }
 
-# sshfs_healthy — source 公共库（去重 — 原 inline 实现搬到 scripts/sshfs_healthy.sh）
-# 仍保持「检 ${PROJECT_ROOT} 默认 + timeout 2 ls 防 hang」语义；scripts/sshfs_healthy.sh 单点维护
-source ${PROJECT_ROOT}/scripts/sshfs_healthy.sh
-
-# fail-fast 自愈阈值（治 sshfs 死 → daemon flock 死扛长时间无人监督案例）
-# 主循环连续 N 次 sshfs unhealthy → exit 99 让 keeper respawn 拿新 fd
-# 阈值取小（10-12s 内自杀）让无人监督窗口短；keeper respawn_delay 防 fork bomb
-SSHFS_FAIL_THRESHOLD=5      # sshfs 连续 5 次 unhealthy 自杀（× SSHFS_RETRY_SLEEP=2s = ~10s）
-SSHFS_RETRY_SLEEP=2         # sshfs unhealthy 时 retry 间隔（覆盖原 graceful pause）
-
-SSHFS_PAUSED=0          # 1 = 上轮检测断了 graceful pause 中
-SSHFS_FAIL_COUNT=0      # sshfs 连续 unhealthy 计数
-
 cleanup() {
   log_line "daemon SIGTERM/EXIT，清理 pidfile pid=$$"
   rm -f "$PIDFILE"
@@ -790,7 +777,7 @@ handle_frame() {
       local cmd_text safe
       cmd_text=$(echo "$tail" | grep -E '^[[:space:]]*([A-Za-z0-9_/.-]+)' | tail -5)
       safe=0
-      if echo "$cmd_text" | grep -qE '(^|[[:space:]/])(peek|sentinel|revive|tspawn|tpush|restart-chore|jsonl-status|myjsonl|chore-monitor-step[0-9]+-[a-z-]+|chore-monitor-mcp-detect|butler_commit|board_register|board_move_to_history|board_refresh_timestamp|date|echo|ls|cat|head|tail|wc|grep|awk|jq|stat|touch|mkdir|rmdir|sshfs-check)([[:space:]]|$)'; then
+      if echo "$cmd_text" | grep -qE '(^|[[:space:]/])(peek|sentinel|revive|tspawn|tpush|restart-chore|jsonl-status|myjsonl|chore-monitor-step[0-9]+-[a-z-]+|chore-monitor-mcp-detect|butler_commit|board_register|board_move_to_history|board_refresh_timestamp|date|echo|ls|cat|head|tail|wc|grep|awk|jq|stat|touch|mkdir|rmdir)([[:space:]]|$)'; then
         safe=1
       elif echo "$cmd_text" | grep -qE '^[[:space:]]*'"${GIT_WRAPPER}"'[[:space:]]+(status|log|diff|show|branch|add-commit|ls-files|config|remote)'; then
         safe=1
@@ -891,7 +878,7 @@ nudge_stuck_frame() {
 
 # check_notifications — 监视 notifications.md 新 entry，tpush ${BUTLER_SESSION}
 # 弥补 service worker（chore-runner / chore-monitor）+ 偶尔 worker 自己 commit 后不响 BEL 导致管家漏看完工通知。
-# 不用 inotify（sshfs FUSE 上不稳）—— 用 stat mtime 比对 + awk grep 顶部新 entry。
+# 不用 inotify（网络 / FUSE 文件系统上不稳）—— 用 stat mtime 比对 + awk grep 顶部新 entry。
 # state 文件 $XHM_VAR/sentinel/notif-lastseen.line 存上次顶部 entry full text。
 # 首次跑（state 不存在）写当前顶部不 push（防历史洪水）。
 # self-trigger 防护：state mtime 同步 notif mtime，下一轮 mtime_now <= mtime_seen 短路 return；
@@ -899,11 +886,6 @@ nudge_stuck_frame() {
 check_notifications() {
   local notif=${PROJECT_ROOT}/docs/ai-workflow/notifications.md
   local state=$XHM_VAR/sentinel/notif-lastseen.line
-
-  # sshfs 健康检测复用现有 helper（主循环已 short-circuit，这里冗余防御）
-  if ! sshfs_healthy; then
-    return 0
-  fi
 
   # mtime 短路：notif 没变直接 return（每秒跑成本一次 stat call）
   if [ -f "$state" ]; then
@@ -980,7 +962,7 @@ check_notifications() {
   if command -v tpush >/dev/null 2>&1; then
     tpush ${BUTLER_SESSION} "$push_file" 2>&1 | tail -1 >> "$LOG"
   else
-    log_line "notif-watch: tpush 不存在，跳过 push（请检查 install.sh）"
+    log_line "notif-watch: tpush 不存在，跳过 push（检查 scripts/ 是否在 PATH）"
   fi
 
   # 更新 state
@@ -998,34 +980,10 @@ while true; do
   sleep 1
 
   # notifications.md 新 entry 检测（轻量 stat mtime 短路 + tpush ${BUTLER_SESSION}）
-  # function 自己 sshfs_healthy 短路 + mtime 短路，每秒跑成本 = 一次 stat call
+  # mtime 短路，每秒跑成本 = 一次 stat call
   check_notifications
 
   now=$(date +%s)
-
-  # sshfs 健康检测 graceful pause（治用户下班 sshfs 断 sentinel 仍跑 + 帮 worker 批死框）
-  # sentinel daemon 本身不依赖 sshfs（tmux/jq/sha1sum 都本地），但 sshfs 断时帮 worker 批权限框
-  # 反而坏事 — worker cc 自己已 hang 在 Read 上，daemon 不应继续 send-keys 制造噪音
-  # fail-fast 阈值：连续 SSHFS_FAIL_THRESHOLD 次 unhealthy → exit 99 让 keeper respawn
-  # 治 sshfs 半死 / FUSE stale → 旧 graceful pause 死扛长时间无人监督案例
-  if ! sshfs_healthy; then
-    SSHFS_FAIL_COUNT=$((SSHFS_FAIL_COUNT + 1))
-    if (( SSHFS_PAUSED == 0 )); then
-      log_line "⚠️ sshfs 断 — 主循环 pause (fail=$SSHFS_FAIL_COUNT/$SSHFS_FAIL_THRESHOLD)"
-      SSHFS_PAUSED=1
-    fi
-    if (( SSHFS_FAIL_COUNT >= SSHFS_FAIL_THRESHOLD )); then
-      log_line "❌ sshfs 连续 $SSHFS_FAIL_THRESHOLD 次 unhealthy（推断 FUSE stale 死锁）→ 自杀让 keeper respawn 拿新 fd"
-      exit 99
-    fi
-    sleep "$SSHFS_RETRY_SLEEP"
-    continue
-  fi
-  if (( SSHFS_PAUSED == 1 )); then
-    log_line "✅ sshfs 恢复 — 主循环 resume (after $SSHFS_FAIL_COUNT fail)"
-    SSHFS_PAUSED=0
-  fi
-  SSHFS_FAIL_COUNT=0
 
   # 5s 节流重读 discover_workers（tmux ls 极轻量，无 flock；失败几乎不可能 — tmux daemon 死才会 fail）
   if (( now - WATCHLIST_LAST_READ >= 5 )); then

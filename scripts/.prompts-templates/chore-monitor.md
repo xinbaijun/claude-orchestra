@@ -69,10 +69,6 @@
 
 ## /monitor 主循环
 
-### Step 0 — 环境健康检测（如有 sshfs 等远程挂载）
-
-如果项目跑在远程挂载上，先 source 健康检测库（用 Bash 工具，**不要** Read，Read 没 timeout 会 hang）。挂载断 → 本轮 skip + exit 0，下一轮 retry。无远程挂载的项目跳过本 Step。
-
 ### Step 1 — chore-monitor-tick 一次拿数据
 
 ```bash
@@ -119,9 +115,8 @@ chore-monitor-doc-archive-sweep
    chore-monitor-mcp-classify <session>
    # none → 无 / push <list> → 推管家 / mute <list> → 仅 board upsert 不 push
    ```
-3. 例外（4 类）→ `chore-monitor-notify-butler <type> <session> <msg>`（含 type 节流）：
+3. 例外（3 类）→ `chore-monitor-notify-butler <type> <session> <msg>`（含 type 节流）：
    - worker 长 idle（>72h）且仍 🟢 → idle-72h
-   - 远程挂载长断 → sshfs-1h
    - ${CLI_CMD} 进程死了 → cc-crash
    - MCP failed 关键 → mcp-failed
 

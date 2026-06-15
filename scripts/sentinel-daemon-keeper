@@ -20,8 +20,7 @@ STOP_FLAG=/var/run/sentinel.stop
 LOG=/tmp/sentinel-daemon.log
 KEEPER_PID=/var/run/sentinel-keeper.pid
 DAEMON=${PROJECT_ROOT}/scripts/sentinel-daemon
-# respawn 间隔 15s：防 fail-fast 自愈（daemon exit 99）后立刻 respawn 又遇 sshfs unhealthy 立刻自杀的 fork bomb
-# daemon 自杀典型 case = sshfs FUSE stale，需要时间让 sshfs reconnect 或用户手动 remount；15s 足够
+# respawn 间隔 15s：防 daemon 异常 exit 后立刻 respawn 又立刻崩的 fork bomb；给环境一点恢复窗口
 RESPAWN_DELAY=15
 
 mkdir -p /var/run
