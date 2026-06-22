@@ -108,6 +108,34 @@ worker_base() {
 NUDGE_IDLE_MIN=3          # user_age_min ≥ 此值（jsonl 冻结）才视为"可能卡隐形框后"
 NUDGE_THROTTLE_SEC=180    # 同 session nudge 节流，避免对健康 idle worker 每 tick jiggle
 
+# ── 服务端临时错误横幅自动恢复（rate-limit-resume）──────────────────────────
+# cc 偶发五类服务端/网络临时错误横幅，对话停住等人工，本质同款（临时、retry 即恢复）：
+#   ① 限流：API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited
+#   ② 过载：API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again …
+#   ③ 连接重置：API Error: Unable to connect to API (ECONNRESET)
+#   ④ socket 断：API Error: The socket connection was closed unexpectedly. For more information, pass `verbose: true` …
+#   ⑤ 流空闲超时：API Error: Stream idle timeout - partial response received
+# daemon 检测到 → 指数退避后发一段续写 prompt（恢复文字 + Enter）让 cc 接着干。
+# 实测空 Enter 在 cc 是 no-op（空输入不提交）续不上 → 必须真发文字；靠"输入框空闲"门控
+# 保证不会拼到用户半截输入后面。
+# ⚠️ 都是服务端临时态，检测到立刻狂发会加剧限流 / 烧 quota → 必须指数退避，
+#    且首次检测先等一个退避间隔给 cc 自身 retry 留机会，仍在错误态才发。
+RATE_LIMIT_INIT_SEC=30    # 首次退避间隔（也是发首个恢复 prompt 前的等待）
+RATE_LIMIT_MAX_SEC=300    # 退避上限（30→60→120→240→300 封顶）
+# 恢复 prompt 文字：实测空 Enter 在 cc 是 no-op（空输入不提交）续不上 → 必须真发一段文字。
+# 输入框空闲门控保证不会拼到用户半截输入后面。
+RATE_LIMIT_RESUME_TEXT="继续"
+# IDLE_CURSOR_REGEX — 末 N 行有空 ❯ cursor 输入行 = cc 闲置等输入（容 NBSP；handle_rate_limit 门控用）
+IDLE_CURSOR_REGEX='^[^[:alnum:]]*❯[^[:alnum:]]*$'
+# RATE_LIMIT_REGEX — 错误横幅匹配：要求 "API Error:" 前缀 + 五类瞬时错误短语之一同行
+# （对 cc 渲染的换行/装饰符 ·/✗/— 容错；五类短语都紧跟 "API Error: " 故同行，即使后段换行也命中）。
+# 取最具区分度的片段：限流 "temporarily limiting requests"（"(not your usage limit)" 坐实是服务端临时限流非 usage cap）；
+# 过载 "529 Overloaded"（带数字码不撞泛说的 overload）；连接重置 "Unable to connect to API"（横幅 stem，覆盖 ECONNRESET/ETIMEDOUT）；
+# socket 断 "socket connection was closed unexpectedly"（fetch socket 意外关闭，同款临时网络瞬断）；
+# 流空闲超时 "Stream idle timeout"（partial response received，流式响应中途断，同款临时态 retry 即恢复）。
+# 配合 rate_limit_present 的"最后一个顶级 ● 块"锚定，不撞对话正文里散提这几个词。
+RATE_LIMIT_REGEX='API Error:.*(temporarily limiting requests|529 Overloaded|Unable to connect to API|socket connection was closed unexpectedly|Stream idle timeout)'
+
 # parse_tmux_name_suffix — 解析 tmux 名后缀 -L<n>-F<n>
 # 入参：session/window 名
 # 出参（echo）："<trust>|<freq_sec>|<throttle_sec>"；无完整后缀 → 空 + return 1
@@ -222,6 +250,12 @@ declare -A ENTRY_STATE_LAST_NUDGE_TS   # 方案 B：每 session 上次 resize-nu
 # mtime 变）→ 活动秒级感知，1Hz 升回。
 declare -A BASE_JSONL
 declare -A ENTRY_CONTEXT_SHA   # write_context dedup 用，进程内 cache
+# ── API 限流自动恢复每 session 退避态 ──────────────────────────────────────
+# 每 session 独立退避，横幅消失自动 reset（不让一次限流把退避永久顶到上限）
+declare -A RATE_LIMIT_FIRST_TS   # 本次限流 episode 首次检测时间（空=无 episode 进行中）
+declare -A RATE_LIMIT_LAST_TS    # 上次发恢复键时间（episode 起点也写这，首发等满 INIT）
+declare -A RATE_LIMIT_BACKOFF    # 当前退避间隔（INIT→×2→…→MAX 封顶）
+declare -A ENTRY_STATE_RATE_LIMIT_PRESENT  # 本 scan 是否见错误横幅（retier 读它钉 F1 防降频冻死恢复）
 STATE_DIRTY=0
 CONTEXTS_SNAPSHOTS_MAX=3       # rolling 最近 N 个 snapshot（<session>.txt + .1.txt + .2.txt）
 
@@ -303,6 +337,11 @@ retier_worker() {
   local target_tier
   if [[ "${ENTRY_STATE_FRAME_PRESENT[$key]:-false}" == "true" ]]; then
     target_tier=F1                               # 有框 = 等用户/cc 操作 → 保高频
+  elif [[ "${ENTRY_STATE_RATE_LIMIT_PRESENT[$key]:-false}" == "true" ]]; then
+    # 横幅在 = 卡服务端临时错误（jsonl 冻结但**不是真 idle**，是 stuck）→ 钉死 F1。
+    # 否则会被误判深度 idle 一路降 F4，恢复机制+backoff 节奏全冻死（实撞卡 ECONNRESET 45min
+    # 被降 F4 → 1h 才扫一次 → 没发恢复 prompt）。横幅清掉后下次 scan 复位 false 自然降回。
+    target_tier=F1
   elif (( idle < IDLE_RETIER_T2 )); then target_tier=F1
   elif (( idle < IDLE_RETIER_T3 )); then target_tier=F2
   elif (( idle < IDLE_RETIER_T4 )); then target_tier=F3
@@ -886,6 +925,81 @@ nudge_stuck_frame() {
   fi
 }
 
+# rate_limit_present — 末 35 行最后一个顶级 ● 块是否就是服务端临时错误横幅
+# 盲区：cc 错误横幅 `● API Error: …` 下方常压着 todo widget（"N tasks" + 多行勾选）+ ✻ 状态行 +
+#   `new task? /clear` token footer + session 分隔线 + ❯ 输入框，横幅被顶到倒数 ~15 行甚至更高，
+#   旧 tail-8 窗口扫不到 → 带 todo 的 worker 上本功能曾完全失效（实撞案例）。
+# 修法：cc 错误横幅渲染成**顶级 `●` 块**。取末 35 行里最后一个 `^● ` 顶级块行，仅当它本身就是
+#   错误横幅（API Error: + 五类瞬时短语）才算 active。好处：
+#   ① 横幅被 todo/footer/输入框顶高仍能抓到（它们不是 `●` 行，不影响"最后一个 ● 块"判定）；
+#   ② 若错误后 cc 已恢复继续输出，最后的 `●` 块会是更新内容 → 不匹配 → 不触发
+#      （顺带根治"scrollback 里已解决的旧横幅"误判，无需另做位置启发式）；
+#   ③ "API Error:" 前缀 + 顶级 `●` 锚定 → 不撞对话正文里泛说这几个词的散字（讨论本 feature 也安全）。
+rate_limit_present() {
+  local t="$1"
+  local last_dot
+  last_dot=$(printf '%s\n' "$t" | tail -35 | grep -E '^[[:space:]]*●' | tail -1)
+  [[ -n "$last_dot" ]] && echo "$last_dot" | grep -qE "$RATE_LIMIT_REGEX"
+}
+
+# handle_rate_limit — 检测到限流横幅 → 指数退避后发续写 prompt 让 cc 续上
+# 设计约束（务必照做）：
+#   ① 指数退避绝不每 tick 狂发：首次检测先等一个退避间隔（INIT，给 cc 自身 retry 机会），
+#      仍在限流才发 → 之后 ×2 翻倍封顶 MAX。
+#   ② 横幅消失自动 reset：清掉该 session 退避态，下次再撞从 INIT 重新退避。
+#   ③ 恢复动作发续写 prompt（恢复文字）+Enter（空 Enter 实测 no-op 续不上；文字才触发 cc 接着干）。
+#   ④ 安全门控：仅当输入框空闲（末 10 行有空 ❯ cursor，IDLE_CURSOR_REGEX）才发。
+#      这同时 (a) 保证 cc 已停在等输入态（不打断正忙的 retry）
+#      (b) 输入框空 = 无用户半截输入，发文字不会拼接污染（任何 session 有半截输入 → cursor 行非空 → 不匹配 → skip）
+#      → butler 自动纳入同套逻辑无需特判。
+#   ⑤ 跟 trust / 危险命令无关（纯恢复性，不涉 safety 闸），对所有 watched worker 生效。
+# 入参: $1 session $2 tail $3 now $4 actual_target
+handle_rate_limit() {
+  local session="$1" tail="$2" now="$3" target="$4"
+
+  if ! rate_limit_present "$tail"; then
+    # 横幅消失 → reset 本 session episode（仅在确有 episode 进行中时 log 一次）
+    if [[ -n "${RATE_LIMIT_FIRST_TS[$session]:-}" ]]; then
+      log_line "rate-limit cleared $session（横幅消失，退避态 reset）"
+      unset 'RATE_LIMIT_FIRST_TS[$session]' 'RATE_LIMIT_LAST_TS[$session]' 'RATE_LIMIT_BACKOFF[$session]'
+    fi
+    return
+  fi
+
+  # 横幅在 → 新 episode：记起点，先等满一个退避间隔再发（给 cc 自身 retry 留机会）
+  if [[ -z "${RATE_LIMIT_FIRST_TS[$session]:-}" ]]; then
+    RATE_LIMIT_FIRST_TS["$session"]=$now
+    RATE_LIMIT_LAST_TS["$session"]=$now
+    RATE_LIMIT_BACKOFF["$session"]=$RATE_LIMIT_INIT_SEC
+    log_line "rate-limit detected $session → 等 ${RATE_LIMIT_INIT_SEC}s（cc self-retry grace）再发恢复键"
+    return
+  fi
+
+  local last="${RATE_LIMIT_LAST_TS[$session]}"
+  local backoff="${RATE_LIMIT_BACKOFF[$session]}"
+  (( now - last < backoff )) && return   # 仍在退避窗口内，不发
+
+  # 退避到期且横幅仍在 → 安全门控：输入框须空闲（空 ❯ cursor）才发恢复 prompt
+  # 实测：空 Enter 在 cc 是 no-op（空输入不提交）→ 续不上；必须真发一段文字当续写 prompt。
+  # 门控保证输入框空 = 没用户半截输入，发文字不会拼接污染（butler 同理自动覆盖）。
+  if ! printf '%s\n' "$tail" | tail -10 | grep -qE "$IDLE_CURSOR_REGEX"; then
+    log_line "skip rate-limit-resume $session（输入框非空闲/有半截输入/cc 忙，不发恢复 prompt）"
+    return
+  fi
+
+  # 发短续写 prompt（-l 字面，避免被当 tmux key 名解析）→ sleep 给 cc 收下文字 → Enter 提交
+  tmux send-keys -t "$target" -l "$RATE_LIMIT_RESUME_TEXT" 2>/dev/null
+  sleep 0.4
+  tmux send-keys -t "$target" Enter 2>/dev/null
+  RATE_LIMIT_LAST_TS["$session"]=$now
+  local next=$(( backoff * 2 ))
+  (( next > RATE_LIMIT_MAX_SEC )) && next=$RATE_LIMIT_MAX_SEC
+  RATE_LIMIT_BACKOFF["$session"]=$next
+  log_line "🔄 rate-limit-resume $session: 发「$RATE_LIMIT_RESUME_TEXT」续（退避 ${backoff}s → 下次 ${next}s）"
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] rate-limit-resume $session: 发「$RATE_LIMIT_RESUME_TEXT」（退避 ${backoff}s→${next}s）" \
+    >> $XHM_VAR/sentinel/rate-limit-resume.log
+}
+
 # check_notifications — 监视 notifications.md 新 entry，tpush ${BUTLER_SESSION}
 # 弥补 service worker（chore-runner / chore-monitor）+ 偶尔 worker 自己 commit 后不响 BEL 导致管家漏看完工通知。
 # 不用 inotify（sshfs FUSE 上不稳）—— 用 stat mtime 比对 + awk grep 顶部新 entry。
@@ -1123,6 +1237,16 @@ while true; do
       # 方案 B 兜底：主路没看到框 → 疑似 detached 矮 pane 隐形卡框 → nudge 重绘重抓
       nudge_stuck_frame "$session" "$now"
     fi
+
+    # ── API 限流横幅自动恢复：与撞框路由并列的独立分支，不动现有路径 ─────
+    # 复用本 tick 已抓的 $tail（不再多抓一次 pane）；内部指数退避 + 输入框空闲门控 + 横幅消失自动 reset
+    # 先把"本 scan 是否见横幅"落进 state 供 retier 钉 F1（防卡错误的 worker jsonl 冻结被误降 F4）
+    if rate_limit_present "$tail"; then
+      ENTRY_STATE_RATE_LIMIT_PRESENT["$session"]=true
+    else
+      ENTRY_STATE_RATE_LIMIT_PRESENT["$session"]=false
+    fi
+    handle_rate_limit "$session" "$tail" "$now" "$actual_target"
   done
 
   # 主 tick 末尾 atomic write state

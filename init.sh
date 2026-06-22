@@ -30,6 +30,12 @@ BUTLER_SESSION=$(ask BUTLER_SESSION "管家 tmux session 名" "manager")
 CLI_CMD=$(ask CLI_CMD "Claude Code CLI 命令名" "claude")
 GIT_WRAPPER=$(ask GIT_WRAPPER "git 命令名（可填 wrapper）" "git")
 
+# git author —— 静默从 git config 派生（不额外加 init 交互）。给「自由定制」段那种
+# 自写 git wrapper（强制 commit author）的 pattern 备用：模板自身不回流凭据缠绕的 wrapper，
+# 但留好 ${GIT_AUTHOR_NAME}/${GIT_AUTHOR_EMAIL} 占位符，你自写 wrapper 时直接引用即可。
+GIT_AUTHOR_NAME=$(git config user.name 2>/dev/null || echo "Your Name")
+GIT_AUTHOR_EMAIL=$(git config user.email 2>/dev/null || echo "you@example.com")
+
 # 共享 tmux server 卫生：所有本项目 session 加统一前缀，peek / sentinel 按 ^<prefix> 过滤
 # 只管自己的 session（root 账户上可能跑着别人的 tmux）。默认 <project>-。
 SESSION_PREFIX=$(ask SESSION_PREFIX "本项目 session 名前缀（peek/sentinel 按此过滤）" "${PROJECT_NAME}-")
@@ -53,10 +59,12 @@ enable_xhmapi="${enable_xhmapi:-n}"
 if [[ "$enable_xhmapi" =~ ^[Yy]$ ]]; then
   INSTALL_XHMAPI=1
   API_HOST=$(ask API_HOST "API host（如 https://api.example.com）" "https://api.example.com")
+  API_PREFIX=$(ask API_PREFIX "API 版本前缀（示例 path 用，如 /v3）" "/v3")
   TEST_ACCOUNT=$(ask TEST_ACCOUNT "默认测试账号短名（token 文件 scripts/.tokens/<acct>.txt）" "test_user")
 else
   INSTALL_XHMAPI=0
   API_HOST="https://api.example.com"
+  API_PREFIX="/v3"
   TEST_ACCOUNT="test_user"
 fi
 
@@ -71,9 +79,12 @@ cat <<EOF
   PROJECT_SUBDIR   = ${PROJECT_SUBDIR:-(空)}
   CLI_CMD          = $CLI_CMD
   GIT_WRAPPER      = $GIT_WRAPPER
+  GIT_AUTHOR_NAME  = $GIT_AUTHOR_NAME
+  GIT_AUTHOR_EMAIL = $GIT_AUTHOR_EMAIL
   JSONL_DIR        = $JSONL_DIR
   INSTALL_XHMAPI   = $INSTALL_XHMAPI
   API_HOST         = $API_HOST
+  API_PREFIX       = $API_PREFIX
   TEST_ACCOUNT     = $TEST_ACCOUNT
 EOF
 read -p "继续？[Y/n]: " confirm
@@ -90,6 +101,7 @@ FILES=$(find . -type f \( \
     -name "*.md" -o \
     -name "*.template" -o \
     -path "./scripts/*" -o \
+    -path "./.orchestra/*" -o \
     -name "settings.json" \
   \) \
   -not -path "./.git/*" \
@@ -110,8 +122,11 @@ for f in $FILES; do
     -e "s|\${PROJECT_SUBDIR}|$PROJECT_SUBDIR|g" \
     -e "s|\${CLI_CMD}|$CLI_CMD|g" \
     -e "s|\${GIT_WRAPPER}|$GIT_WRAPPER|g" \
+    -e "s|\${GIT_AUTHOR_NAME}|$GIT_AUTHOR_NAME|g" \
+    -e "s|\${GIT_AUTHOR_EMAIL}|$GIT_AUTHOR_EMAIL|g" \
     -e "s|\${JSONL_DIR}|$JSONL_DIR|g" \
     -e "s|\${API_HOST}|$API_HOST|g" \
+    -e "s|\${API_PREFIX}|$API_PREFIX|g" \
     -e "s|\${TEST_ACCOUNT}|$TEST_ACCOUNT|g" \
     "$f"
 done
@@ -164,6 +179,9 @@ else
       "Bash(board_register:*)",
       "Bash(board_refresh_timestamp:*)",
       "Bash(board_move_to_history:*)",
+      "Bash(board_set_summary:*)",
+      "Bash(gen-pb-handoff:*)",
+      "Bash(kill-worker:*)",
       "Bash(sshfs-check)",
       "Bash(sshfs-check:*)",
       "Bash(peek)",

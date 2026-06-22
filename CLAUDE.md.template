@@ -118,6 +118,17 @@ ${PROJECT_ROOT}/
 
 **⏰ 时间戳必须 `date` 取，禁止脑补**：upsert `session_board.md` / append `notifications.md` / 写 `resume_here.md` / 任何带时间字段的写入前**必须**跑 `date '+%Y-%m-%d %H:%M'` 拿真时间，不要按"上次活跃"+"我感觉过了多久"心算（实测会一路漂到几小时未来）。
 
+### 两套记录模型（主线/独立任务 worker vs PB 项目）
+
+项目长大后可能并行两套变更记录模型，按对话归属走对应流程，别混（扁平单项目仓只有第一套，可忽略本节）：
+
+| 模型 | 谁 | 怎么记 | 收工 |
+|---|---|---|---|
+| **主线 / 独立任务** | 真管家直派的 worker、独立任务对话 | 走 `/done` + 写**中央 `claude_changes.md`**（结构化 feature 叙事：新建/修改文件 + 设计要点 + Bug 修复） | 走完整 `/done` |
+| **PB 项目** | PB（`${SESSION_PREFIX}<project>-PB-*`）+ 它派的子 worker | 子 worker **不走 /done、不写 claude_changes**，干完 report PB；PB 维护 `docs/ai-workflow/<project>-decisions.md`（决策叙事，append-only）+ `<project>/docs/reports/`（深度细节），PB 自己 commit | 子 worker push PB；PB 统一汇总（见 `/项目收工`） |
+
+判断口径：**你是 PB 命名空间内的对话 → 走 decisions + reports，不碰 claude_changes / 不走 /done**；否则走 /done + 中央 claude_changes。**per-project `claude_changes.md` 不另设是设计决策不是遗漏** —— decisions 日志（why + 时间线）= PB 项目的叙事层，比"feature+新建文件"更贴非前端/ML 项目的形状；reports = 单次实验/审计的深度细节。
+
 ### 会话开头主动注册 session_board
 
 工作对话读完启动文件后，如果 prompt 历史里能看到 `Session renamed to: xxx`，**立刻 upsert 自己那行**到 `docs/ai-workflow/session_board.md`（状态 🟢 active，当前任务 = 用户首句话或接的 resume 标题，最后活跃 = 当前时间）。
@@ -178,6 +189,19 @@ worker 长时间不动（**jsonl > 72 小时** + capture-pane 无 thinking spinn
 5. 命名空间锁死 `${SESSION_PREFIX}<projectx>-*`。
 
 跟 hub-worker（Agent 子代理：不进 board / 不收工 / 透明）的区别：PB 派的是**真 tmux 子对话**（占 board / 走 `/done` / 可 `revive` / 需通知）。读取/审计/单段实现走 hub-worker；长任务 / 需独立上下文监督救活走 PB 派真 worker。不需要这套的项目可完全忽略。
+
+### 文档目录约定（多项目 monorepo，可选）
+
+**核心原则**：每个项目的文档放**项目自己的 `<project>/docs/`** 下；root `docs/` **只放管家系统 / 跨项目文档**：
+
+| 目录 | 装什么 |
+|---|---|
+| `docs/ai-workflow/` | 工作流状态文件（board / notifications / resume / pending / `<project>-decisions`），是 state 非文档 |
+| `docs/server-ops/` | 运维 + 工具链文档 |
+| `docs/worker-reports/` | **管家系统**的 audit / propose（⚠️**项目**的报告进 `<project>/docs/reports/`） |
+| `docs/_archive/` | 历史归档 |
+
+派单/写文档前先判一句：**这是某个项目的文档，还是管家系统的？** 项目的进 `<project>/docs/`，系统的进 root `docs/`。**扁平单项目仓可忽略本节**（全放 root `docs/` 即可）。
 
 ### Git 操作约定
 

@@ -83,6 +83,9 @@ install_launcher butler_commit            ${PROJECT_ROOT}/scripts/butler_commit
 install_launcher board_register           ${PROJECT_ROOT}/scripts/board_register
 install_launcher board_refresh_timestamp  ${PROJECT_ROOT}/scripts/board_refresh_timestamp
 install_launcher board_move_to_history    ${PROJECT_ROOT}/scripts/board_move_to_history
+install_launcher board_set_summary        ${PROJECT_ROOT}/scripts/board_set_summary
+# 注：board-name.sh / board-route.sh / resolve-target.sh 是 source 用的共享 lib，
+# 不装 launcher（被 butler-helpers.sh / talk / tpush 按 ${PROJECT_ROOT}/scripts/ source）。
 
 # ---- sshfs fail-fast 健康检测（5-28 落地：cc Bash 进死挂载点防 D state）----
 # C.2 inline：sshfs 死时也要能跑 → inline_launcher 自包含
@@ -114,6 +117,7 @@ install_launcher mcp-reconnect          ${PROJECT_ROOT}/scripts/mcp-reconnect
 install_launcher worker-finalize-board  ${PROJECT_ROOT}/scripts/worker-finalize-board
 install_launcher worker-closeout-scan   ${PROJECT_ROOT}/scripts/worker-closeout-scan
 install_launcher dispatch-prep-scout    ${PROJECT_ROOT}/scripts/dispatch-prep-scout
+install_launcher gen-pb-handoff         ${PROJECT_ROOT}/scripts/gen-pb-handoff
 
 # ---- chore-monitor 自动化套件 ----
 # chore-monitor service worker 的纯机械算子（board-sweep / drift-auto-fix /

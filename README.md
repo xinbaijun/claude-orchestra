@@ -87,35 +87,51 @@
 - `CLAUDE.md` 顶部加一段"每次会话开头按顺序读这 5 个地方"
 - 强制规则：任务中止前必须 append `resume_here.md`，不准只在对话里说"先这样"
 
-### Pattern 5: service worker 长期不收工
+### Pattern 5: 小活不破戒（两种实现，按规模选）
 
-**做法**：派 2 个**长期共生**的 service worker（跟普通 worker 一任务一 session 模型不同，service worker 长期挂着）：
+管家硬约束不能 commit / Edit 业务文件 / 派新 worker，但很多"明摆着的小活"（一次性 SOP 文档小改 / 单文件 audit / 修 typo / 紧急救火）开新 worker 太重。怎么兜住这层、让管家保持纯粹决策角色不破戒，有**两种实现，按你的规模选**：
 
-- **chore-runner 小弟** — 干所有「不值得开新 worker 的小活」：一次性 SOP 文档小改 / 单文件 audit / 修 typo / 紧急救火。**不走 /收工 SOP**；接活 = 管家 tpush → 干 → append `notifications.md` → 等下一个 tpush
-- **chore-monitor 监督员** — 收到 sentinel 通知撞框时按「安全清单」自动批 / push 管家
+**轨 A — chore-runner 常驻小弟（轻量起步，推荐 token 紧 / 不想上 daemon 的项目）**
 
-**为什么有效**：管家硬约束不能 commit / Edit 业务文件 / 派新 worker，但很多"明摆着的小活"开新 worker 太重；小弟兜住这层 → 管家保持纯粹决策角色不破戒。
+派 1-2 个**长期共生**的 service worker（跟普通 worker 一任务一 session 模型不同，长期挂着）：
 
-**自己怎么借鉴**：
-- 不上 sentinel 也行，只起一个 chore-runner 长期挂着
-- 在 `scripts/.prompts-templates/chore-runner.md` 写它的硬约束（不走 /收工 / 接 tpush / 完工 append notifications）
-- 管家想委托小活 → tpush 一个 prompt 文件给 chore-runner
+- **chore-runner 小弟** — 干所有不值得开新 worker 的小活。**不走 /收工 SOP**；接活 = 管家 tpush → 干 → append `notifications.md` → 等下一个 tpush
+- **chore-monitor 监督员**（可选）— 收到 sentinel 通知撞框时按「安全清单」自动批 / push 管家
+
+借鉴最低门槛：不上 sentinel 也行，只起一个 chore-runner 长期挂着；在 `scripts/.prompts-templates/chore-runner.md` 写它的硬约束；管家想委托小活 → tpush 一个 prompt 文件给它。slash 见 `/dispatch-prep`（chore-runner 收 brief → 摸排 → 填 prompt）。
+
+**轨 B — daemon 接管 + 即用即抛 fresh L0（进阶推荐，源项目当前架构）**
+
+源项目跑到一定规模后**取消了两个常驻 service worker**，改成：
+
+- **纯机械 board 维护**（完工 ⚪ 自动 kill / stale 搬历史 / 时间戳漂移修正 / 板漂自愈）由 daemon 周期脚本（`chore-monitor-board-sweep` / `chore-monitor-board-drift-auto-fix`）接管，全程无 LLM
+- **撞框处理** 由 sentinel daemon 直接做（safe 清单自批 / 不安全直接 PUSH-BUTLER，见 Pattern 6），不再经一个常驻 monitor cc 中转
+- **真要委托小活** 时，管家**写一份薄 brief 直接 `tspawn` 一个 fresh L0 一次性 worker**（小活自起草自执行），干完即 kill，不留常驻
+
+进阶优势：少 2 个常驻 cc（省 token / 少 hot context 维护）；机械活脚本化后零 LLM 抖动。代价：要把 sentinel daemon 跑起来（Pattern 6）。**实证依据**：源项目两周观测发现常驻 monitor 的 LLM 判断 ~5 次且全是只读自批、零真高危升级 → 砍掉中转，safe 清单 + 管家兜底就够。
+
+**怎么选**：worker 少（≤3）/ 刚起步 → 轨 A 够用且简单；多项目并行 / 想无人值守长跑 → 轨 B。两轨不互斥，可从 A 起步、长大了切 B。
 
 ### Pattern 6: 监督 daemon 自动批安全权限框
 
 **做法**：单 daemon (`sentinel`) + keeper wrapper（15s 自动 respawn）。**watchlist = tmux session 名后缀本身**（无独立注册表文件）：daemon 枚举 `^<prefix>` session，按名字尾巴 `-L<n>-F<n>` 解码 **trust 档**（撞框怎么处理）+ **freq 档**（多久扫一次）。没有完整后缀的 session daemon 不管（opt-in）。
 
-worker 撞权限框时按 trust 档分流：
+worker 撞权限框时按 trust 档分流（**L1/L2 行为已合一**：safe 清单自批 / 不安全直接 PUSH-BUTLER，不再经常驻 monitor cc 中转跑 LLM 判断 —— 实证那层判断几乎全是只读自批、零真高危升级，砍掉省一个常驻 cc）：
 
 - **L0**（service worker / 显式信全档）：秒自动按 Yes，不 extract 不 escalate
-- **L1**（信任度高的业务 worker）：safe 清单自动批；不安全 → 推 chore-monitor cc 全自动判
-- **L2**（默认业务 worker）：safe 清单自动批；不安全 → 推 chore-monitor，高危再 PUSH-BUTLER 等人
+- **L1 / L2**（业务 worker）：safe 清单内自批 Enter / 不安全（含 `rm -rf`、`sudo` 类高危否决）→ **PUSH-BUTLER 直连管家**等人决策。L1 vs L2 现仅 throttle cooldown 不同（L1 30s / L2 60s，撞框反应窗口）
 
-freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker 自适应降频。daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → exit 99 自杀（keeper 抓到判定致命停 respawn 写状态文件）。daemon 主 tick 末尾 atomic write `var/sentinel/state.json`（含 cc 上下文 token），`peek` 直接读不重新 scrape。
+freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker 自适应降频。
 
-**为什么有效**：散在多处的 N 个 watchdog-light bash 进程难 debug 难重启，统一成单 daemon 后可观测可重启；watchlist 收敛到 tmux 名后缀后零状态文件漂移（kill session 即自动剔除）。safe 清单自动批掉 95% 的 Read/Glob/Grep/git status 安全框，用户只看真危险的。
+**横幅自动恢复（长跑 worker 必备）**：cc 偶发 5 类服务端/网络临时错误横幅（限流 / `529 Overloaded` / `ECONNRESET` / socket 断 / Stream idle timeout）会停住等人。daemon 检测到 → **指数退避**（30→60→120→240→300s 封顶）后发一段续写 prompt 让 cc 接着干；首次检测先等一个退避间隔给 cc 自身 retry 留机会，横幅消失自动 reset 退避态。安全门控：仅当输入框空闲（末行有空 `❯` cursor）才发，绝不拼到用户半截输入后面；卡横幅的 worker jsonl 冻结时**钉死 F1** 不被误判深 idle 降频冻死恢复。这是纯方法论、与项目无关的硬核能力，无人值守长跑必备。
+
+daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → exit 99 自杀（keeper 抓到判定致命停 respawn 写状态文件）。daemon 主 tick 末尾 atomic write `var/sentinel/state.json`（含 cc 上下文 token），`peek` 直接读不重新 scrape。
+
+**为什么有效**：散在多处的 N 个 watchdog-light bash 进程难 debug 难重启，统一成单 daemon 后可观测可重启；watchlist 收敛到 tmux 名后缀后零状态文件漂移（kill session 即自动剔除）。safe 清单自动批掉 95% 的 Read/Glob/Grep/git status 安全框 + 5 类横幅自愈，用户只看真危险的。
 
 `sentinel register <session> <L0|L1|L2> [F<n>]` 改的就是 tmux 名后缀；`set-trust` / `set-freq` 同理。
+
+> **两层命名（治后缀漂移）**：`-L<n>-F<n>` 后缀只活在 **tmux 真名**（daemon 物理层单一真相，会随自适应降频漂）。**board / 工具 / 文档 / 对话间一律用剥后缀的「基名」**（`board-name.sh` 的 `board_basename` normalize，幂等）。否则以"带后缀全名"做 board 主键的地方会留同 worker 多变体行。`resolve-target.sh` 是反向（任意/stale 入参 → 当前 live tmux 全名，给 talk/tpush/kill-worker 用）。
 
 **自己怎么借鉴**：
 - 用户量少 / worker 少（≤3）可不上 daemon，手动批就够了
@@ -151,6 +167,7 @@ freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker �
 | `/daily` | `/日报` | 跑 git log → 加工工作日志 | 任何对话 |
 | `/revive` | `/复活` | 复活已 kill 的 worker（cc --resume + 自动注册） | 管家 / PB |
 | `/project-butler` | `/项目管家` | 项目管家专属 SOP（可选高级用法） | 项目管家 |
+| `/项目收工` | — | PB 阶段收工 SOP（前置闸清子 worker → decisions 封口 → gen-pb-handoff → 等就绪 → 管家外部 kill） | 项目管家 |
 
 ### 9 个状态文件
 
@@ -172,11 +189,17 @@ freq 档 F0-F4（5s / 8s / 30s / 600s / 3600s）让 daemon 对深 idle worker �
 
 **基础 worker / session 管理**：`tspawn` / `tpush` / `revive` / `jsonl-status` / `myjsonl` / `work_log`
 
-**worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息） / `approve`（批权限框） / `kill-worker`（完工三件套 cleanup） / `mcp-reconnect`（重连 MCP）
+**worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息，带前缀闸防误发） / `approve`（批权限框） / `kill-worker`（完工三件套 cleanup） / `mcp-reconnect`（重连 MCP）
+
+> `talk` / `tpush` 默认只放行 `^${SESSION_PREFIX}` 前缀的本项目对话 + 后端白名单（`.orchestra/backend-whitelist.conf`，默认空），防手滑把消息发到别人的 tmux session 污染其输入框；要发外部 session 加 `--force`。
 
 **派单 / 收尾辅助**：`dispatch-prep-scout`（派单摸排 + prompt 骨架） / `worker-closeout-scan`（收尾前置摸排） / `worker-finalize-board`（收尾 board upsert）
 
-**管家 bash function 套件**：`butler_commit` / `board_register` / `board_move_to_history` / `board_refresh_timestamp`
+**管家 bash function 套件**：`butler_commit` / `board_register` / `board_move_to_history` / `board_refresh_timestamp` / `board_set_summary`（worker 自填 board 总结字段）
+
+> `board_move_to_history` 支持 **H2 收工历史分层**：PB 项目子 worker 的完工历史按 `.orchestra/projects.conf`（默认空 = 全留根板）路由到 `<project>/docs/session_board.md`，活跃段始终在根板。
+
+**PB（项目管家）层**：`gen-pb-handoff <project>`（派 L0 worker 合成 8 段交接文档，给后继 PB 5 分钟接手）—— 配合 `/项目收工` 用
 
 **监督 / 自动批 / 服务 worker 重启**：`sentinel`（统一 daemon CLI） / `restart-chore` / `sshfs-check` / `chore-monitor-*` 自动化套件（board-sweep / drift-auto-fix / doc-archive-sweep / route / tick 等，daemon + chore-monitor 内部调）
 
@@ -220,10 +243,17 @@ bash scripts/install.sh
 | `BUTLER_SESSION` | `manager` | 管家 tmux session 名 |
 | `CLI_CMD` | `claude` | Claude Code CLI 命令名 |
 | `GIT_WRAPPER` | `git` | git 命令名，可填 wrapper |
-| 装 xhmapi？(y/N) | `N` | V3 REST API curl wrapper（opt-in） |
-| `API_HOST` / `TEST_ACCOUNT` | — | 仅装 xhmapi 时问 |
+| 装 xhmapi？(y/N) | `N` | REST API curl wrapper（opt-in） |
+| `API_HOST` / `API_PREFIX` / `TEST_ACCOUNT` | — | 仅装 xhmapi 时问（`API_PREFIX` 默认 `/v3`，示例 path 用） |
 
-填完会自动 sed 替换模板里的 placeholder，跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`，生成最小 `.claude/settings.local.json`。
+`GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` 静默从你的 `git config` 派生（不额外问），给「自由定制」段自写 git wrapper 时引用。
+
+填完会自动 sed 替换模板里的 placeholder（含 `.orchestra/*.conf` 注释里的占位），跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`，生成最小 `.claude/settings.local.json`。
+
+**进阶配置文件 `.orchestra/`（默认空，扁平单项目仓不用碰）**：
+
+- `projects.conf` — H2 收工历史路由表（`<session基名 glob><TAB><board 相对路径>`）。多项目 monorepo 把某 PB 项目的子 worker 收工历史分流到该项目自己的板时加一行；默认空 = 全留根板。
+- `backend-whitelist.conf` — `talk`/`tpush` 可通信的后端/外部 session 白名单（每行一个 session 基名）。默认空 = 只能发本项目 `${SESSION_PREFIX}` 前缀对话。
 
 ### 工作流生命周期
 
@@ -247,7 +277,8 @@ bash scripts/install.sh
 
 ### 自由定制
 
-- **git wrapper**：默认 `git`，有 wrapper（`xhmgit` / `gh` / 自写）→ init.sh 填 `GIT_WRAPPER`
+- **git wrapper**：默认 `git`，有 wrapper（自写 / `gh`）→ init.sh 填 `GIT_WRAPPER`
+- **自写 git wrapper 的 pattern（可选，模板不实体回流凭据缠绕的脚本）**：源项目的 git wrapper 把好几样东西焊在一处，**你想要哪样自己拼**：① **强制 commit author**（脚本层 `export GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL` —— 模板已留 `${GIT_AUTHOR_NAME}`/`${GIT_AUTHOR_EMAIL}` 占位符从你 `git config` 派生，自写 wrapper 直接引用）；② **`add-commit` 原子动词**（`/tmp/<repo>.lock` mkdir 锁罩 stage+commit，防多 worker 并行 stage race）；③ **危险操作硬拦**（`reset --hard` / `clean -f` / `push --force` 脚本层拒绝 + exit 1，不依赖 settings 前缀匹配）；④ **commit 后 auto-push**（push 进锁内串行，失败不阻塞 commit）；⑤ **白名单 stage**（拒绝 `add -A` / `add .` 防污染别 worker 产物）。这些都是纯方法论，但凭据相关（author 邮箱 / ssh key 路径）请填你自己的，别照抄。
 - **cli 命令**：默认 `claude`，自定义 alias（如 `cc`）→ init.sh 填 `CLI_CMD`
 - **管家 session 名**：默认 `manager`，偏好 `butler` / `boss` → init.sh 填 `BUTLER_SESSION`
 - **中英文 slash**：英文是主源，中文别名指针自动复制（sshfs 环境 / 中文输入兜底）

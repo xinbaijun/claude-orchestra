@@ -302,6 +302,29 @@ CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
 
 ---
 
+## 🤖 Agent 子代理 vs tmux worker 速查
+
+cc 的 Agent 工具（subagent）和 tmux worker 不是替代关系，是**嵌套关系**——
+worker / PB 手里都能拿 agent 当"一次性望远镜"。选错会烧调用方上下文。
+
+**机制**：agent 在独立 context window 跑（过程不占调用方），但 final result 作为
+tool result 回流进调用方（占）。**agent 省「过程」不省「结论」**。
+
+| 你要干的活 | 用什么 | 一句话理由 |
+|---|---|---|
+| 读一堆文件 / 审计 / 摸排，回紧凑结论 | **agent** | 冷入口 + 过程 verbose 结论紧凑，过程不回流 |
+| 判卷 verifier（读代码截图 → PASS/FAIL+几条） | **agent** | 结论紧凑 |
+| 读大 spec / inventory 抽 1-2 个点 | **agent** | 冷入口、抽取式 |
+| 建页 / 建组件 / 结论本身就 >10k 的活 | **worker** | agent 宽通道把大结论全砸回你；worker 窄通道只回摘要 |
+| 长跑 / 跨多轮 / 要可监督可救活可留痕 | **worker** | agent 一次性闭环撑不住 |
+| 数据已在你热上下文里，只是要整理 | **inline 自己干** | agent 重读=净亏 |
+| 一批 verbose 循环（派→收→验→整合）要管 | **协调 worker** | verbose 留它，只回你拍板点（蒸馏 worker 模式） |
+
+**判断口径**：一个动作会不会让 >10k token 过程性内容回流进调用方上下文？
+会 → 插蒸馏层（worker / 协调 worker / 落盘让 worker 读）；不会（结论几行）→ agent 或 inline。
+
+---
+
 ## 🚫 这套工作流不解决什么
 
 避免错觉，列出来：

@@ -23,41 +23,27 @@
 #   0  推送成功
 #   1  参数错 / msg 含换行
 #   2  target session 不存在
+#   3  前缀闸拒绝（target 非 ^${SESSION_PREFIX} 且不在后端白名单；加 --force 强发）
 
 set -uo pipefail
 
-# ── resolve_target helper（与 tpush 同款）─────────────────────────────────
-
 XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
 mkdir -p "$XHM_VAR/audit" 2>/dev/null
-resolve_target() {
-  local input="$1"
-  # butler ambiguous → 显式锚 :butler
-  case "$input" in
-    ${SERVICE_SESSION}|管家|butler) echo "${BUTLER_SESSION}"; return 0 ;;
-  esac
-  # 已含 : → 原样
-  if [[ "$input" == *:* ]]; then
-    echo "$input"
-    return 0
-  fi
-  # 独立 session
-  if tmux has-session -t "$input" 2>/dev/null; then
-    echo "$input"
-    return 0
-  fi
-  # ${SERVICE_SESSION} window
-  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
-    echo "${SERVICE_SESSION}:$input"
-    return 0
-  fi
-  echo "$input"
-  return 1
-}
+
+# ── resolve_target + guard_send_target 共享 lib（治 daemon F 自适应降频致旧后缀名失效 +
+#    前缀闸防误发非本项目 session）。resolve_target 不 echo，结果走全局 RESOLVE_OUT。
+_RT_LIB="$(dirname "${BASH_SOURCE[0]}")/resolve-target.sh"
+[[ -f "$_RT_LIB" ]] || _RT_LIB=${PROJECT_ROOT}/scripts/resolve-target.sh
+# shellcheck source=/dev/null
+source "$_RT_LIB"
+
+# leading flag：--force 跳过前缀闸（强发非本项目 / 非白名单 target）
+FORCE=0
+if [[ "${1:-}" == "--force" ]]; then FORCE=1; shift; fi
 
 if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
   cat <<EOF
-用法: talk <session> "<msg>"
+用法: talk [--force] <session> "<msg>"
   跨对话短消息口语（单行，含 backticks/中文/引号安全）
 
 跟 tpush 的区别：
@@ -92,11 +78,25 @@ if [[ "$MSG" == *$'\n'* ]]; then
   exit 1
 fi
 
-# 解析 target
-SESSION=$(resolve_target "$INPUT") || {
+# 解析 target（结果走全局 RESOLVE_OUT，不污染 stdout）
+resolve_target "$INPUT" || {
   echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
   exit 2
 }
+SESSION="$RESOLVE_OUT"
+
+# 前缀闸：默认只放行 ^${SESSION_PREFIX} + 后端白名单；非白名单非本项目拒绝（防误发污染别人输入框）。
+# --force 跳过（强发后端/外部 session，audit log 标 forced 便于回查）。
+GUARD_TAG=""
+if [[ "$FORCE" == "1" ]]; then
+  GUARD_TAG=" forced"
+else
+  if ! guard_send_target "$SESSION"; then
+    echo "❌ 目标 $SESSION 不是本项目对话，也不在后端白名单。确认要发给后端/外部 session 请加 --force" >&2
+    exit 3
+  fi
+  [[ "$GUARD_REASON" == "backend-whitelist" ]] && GUARD_TAG=" backend-target"
+fi
 
 # msg 长度提醒
 msg_len=${#MSG}
@@ -111,6 +111,6 @@ sleep 0.3
 tmux send-keys -t "$SESSION" Enter
 
 # audit log（best-effort，挂载失败不阻断）
-echo "$(date '+%F %T') talk $SESSION ${msg_len}c: ${MSG:0:80}" >> $XHM_VAR/audit/talk.log 2>/dev/null || true
+echo "$(date '+%F %T') talk$GUARD_TAG $SESSION ${msg_len}c: ${MSG:0:80}" >> $XHM_VAR/audit/talk.log 2>/dev/null || true
 
-echo "✅ talk → $SESSION (${msg_len}c)"
+echo "✅ talk → $SESSION (${msg_len}c)${GUARD_TAG:+ [$GUARD_TAG ]}"

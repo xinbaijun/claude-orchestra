@@ -1,0 +1,107 @@
+#!/bin/bash
+# gen-pb-handoff <project> [pb-jsonl-uuid-or-path] — PB 一行命令 → 派一个 worker 去
+# 读 <project> 的决策日志 + 报告 + PB 自己的 jsonl，合成 8 段「PB 交接文档」，
+# 让后来的 PB（或被 revive 的自己）5 分钟无缝接手，不用重读全部历史。
+#
+# 为什么是「派 worker 去写」而不是 PB 自己写（关键设计约束）：
+#   读 decisions+jsonl 合成 8 段叙事是重活，PB 自己写既烧上下文又可能它快满了写不动。
+#   故 gen-pb-handoff 本质 = PB 一行命令 → 派一个 L0 worker 无人值守去生成（PB 上下文卫生）。
+#   生成是 LLM 活不是纯 bash，故本脚本 = 罐头 prompt 填参（笨）+ 薄派单器（tspawn）。
+#
+# 为什么 jsonl 必须在这层抓（不能让 worker 自己抓）：
+#   myjsonl 走进程树回溯定位「当前 cc」的 jsonl。本脚本由 PB 的 cc 跑（cc→bash→本脚本），
+#   脚本内调 myjsonl 解析到的是 PB 自己的 jsonl ✅。但被派出的 worker 是独立 cc，
+#   它自己跑 myjsonl 只会拿到 worker 自己的 jsonl ❌。所以 PB jsonl 必须在本层抓好传进去。
+#
+# 用法：
+#   gen-pb-handoff <project>                  自动反查 PB jsonl + tspawn 一个 L0 worker 生成
+#   gen-pb-handoff <project> <uuid|path>      显式指定 PB jsonl（自动反查失败时兜底）
+#   gen-pb-handoff --prompt-only <project>    只填模板产出 .prompts/<project>-pb-handoff.md，不 spawn
+#                                             （想先 review/改 prompt 再自己 tspawn 时用）
+#
+# 派单权限：本脚本不自己做来源检验——内部调 tspawn，由 tspawn 的「派单来源检验」统一把关
+#   （PB 调 → 放行本命名空间内 ${SESSION_PREFIX}<project>-handoff；普通 worker 调 → tspawn 拒）。
+#
+# 下游依赖：「PB 阶段收工 SOP」（/项目收工）第 2 步「刷新 handoff」引用本命令。命令名 + 入参形态须稳。
+
+set -euo pipefail
+
+REPO=${PROJECT_ROOT}
+TEMPLATE="$REPO/scripts/.prompts-templates/pb-handoff.md"
+
+PROMPT_ONLY=0
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --prompt-only) PROMPT_ONLY=1; shift ;;
+    -h|--help)
+      sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0 ;;
+    *) echo "❌ 未知 flag: $1" >&2; exit 1 ;;
+  esac
+done
+
+PROJECT="${1:?用法: gen-pb-handoff [--prompt-only] <project> [pb-jsonl-uuid-or-path]}"
+JSONL_ARG="${2:-}"
+
+# 派生路径（约定俗成，跟 CLAUDE.md「文档目录约定」对齐）
+DECISIONS="docs/ai-workflow/${PROJECT}-decisions.md"
+OUTPUT="${PROJECT}/docs/${PROJECT}-PB-handoff.md"
+SESSION="${SESSION_PREFIX}${PROJECT}-handoff"
+# 生成的 prompt 用 gen-pb-handoff- 前缀命名，跟手写原型区分，避免覆盖。
+PROMPTS_DIR="$REPO/.prompts"
+mkdir -p "$PROMPTS_DIR" 2>/dev/null || true
+FILLED="$PROMPTS_DIR/gen-pb-handoff-${PROJECT}.md"
+
+# ── 校验 ──────────────────────────────────────────────────────────────────
+[[ -f "$TEMPLATE" ]] || { echo "❌ 通用模板不存在: $TEMPLATE" >&2; exit 1; }
+if [[ ! -f "$REPO/$DECISIONS" ]]; then
+  echo "⚠️ 决策日志 $DECISIONS 不存在（轻量项目可能把决策折进进度文档）→ worker 自行兜底" >&2
+fi
+
+# ── 反查 PB jsonl ─────────────────────────────────────────────────────────
+PB_JSONL=""
+if [[ -n "$JSONL_ARG" ]]; then
+  if [[ "$JSONL_ARG" == /* ]]; then
+    PB_JSONL="$JSONL_ARG"                  # 完整路径
+  else
+    PB_JSONL="${JSONL_DIR}/${JSONL_ARG}.jsonl"   # uuid
+  fi
+  echo "ℹ️ 用入参 PB jsonl：$PB_JSONL"
+elif command -v myjsonl >/dev/null 2>&1 && uuid=$(myjsonl 2>/dev/null) && [[ -n "$uuid" ]]; then
+  PB_JSONL="${JSONL_DIR}/${uuid}.jsonl"
+  echo "ℹ️ 自动反查 PB jsonl（myjsonl）：$PB_JSONL"
+else
+  echo "⚠️ 未能自动反查 PB jsonl（不在 cc / myjsonl 失败）→ worker 将只读 decisions+报告" >&2
+fi
+
+# jsonl 那行的文案（存在 = 给选择性读指引；否则 = 明示跳过）
+if [[ -n "$PB_JSONL" && -f "$PB_JSONL" ]]; then
+  PB_JSONL_LINE="\`$PB_JSONL\`（你前任 PB 的对话流，**选择性读别 dump**：只 grep/tail 抽 decisions 里没有的【用户偏好 / 对话 nuance】，如\"要数据别吹\"/\"全权负责\"/\"轻量增量\"等，别整文件读进上下文）"
+else
+  PB_JSONL_LINE="（未提供 / 未能反查 → 跳过 jsonl，只从 decisions+报告 提炼；用户偏好类软信息尽力从报告/decisions 里捞）"
+fi
+
+# ── 填模板（bash 字符串字面替换，避免 sed 对反引号/斜杠/星号转义地狱）──────────
+content="$(cat "$TEMPLATE")"
+content="${content//'{{PROJECT}}'/$PROJECT}"
+content="${content//'{{DECISIONS}}'/$DECISIONS}"
+content="${content//'{{OUTPUT}}'/$OUTPUT}"
+content="${content//'{{SESSION}}'/$SESSION}"
+content="${content//'{{PB_JSONL}}'/$PB_JSONL_LINE}"
+printf '%s\n' "$content" > "$FILLED"
+echo "✅ 填好 prompt：$FILLED（$(wc -l < "$FILLED") 行）"
+
+# ── --prompt-only 短路：只产 prompt 不 spawn ──────────────────────────────
+if (( PROMPT_ONLY == 1 )); then
+  echo "🧪 --prompt-only：未 spawn。PB 自己 review 后跑："
+  echo "   tspawn --trust L0 --task \"生成 ${PROJECT} PB 交接文档\" $SESSION $FILLED"
+  exit 0
+fi
+
+# ── 直接 tspawn 派 L0 worker（无人值守自动批权限框跑完）─────────────────────
+# L0：handoff worker 纯读+写一份文档低风险，对齐 PB 派单默认 L0。
+# tspawn 来源检验：PB 调 → 放行 ${SESSION_PREFIX}<project>-* 命名空间内目标；非 PB 调 → 拒
+echo "🚀 tspawn 派 L0 worker $SESSION 去生成交接文档……"
+exec tspawn --trust L0 \
+  --task "生成 ${PROJECT} PB 交接文档（读 decisions+报告+PB jsonl 合成 8 段）" \
+  "$SESSION" "$FILLED"

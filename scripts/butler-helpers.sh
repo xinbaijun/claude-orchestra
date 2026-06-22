@@ -27,6 +27,14 @@
 BOARD=${PROJECT_ROOT}/docs/ai-workflow/session_board.md
 BUTLER=docs/ai-workflow/butler_decisions.md
 
+# 依赖：board_basename（基名 normalize）+ board_route（H2 收工历史分层）
+# shellcheck source=/dev/null
+source ${PROJECT_ROOT}/scripts/board-name.sh 2>/dev/null || \
+  board_basename() { printf '%s' "${1:-}" | sed -E 's/-watched$//; s/-L[0-9]+-F[0-9]+$//'; }
+# shellcheck source=/dev/null
+source ${PROJECT_ROOT}/scripts/board-route.sh 2>/dev/null || \
+  board_route() { echo "$BOARD"; }
+
 # ========== 1. butler_commit ==========
 # 把 butler_decisions.md dirty 改动单文件 commit；clean 时跳过。
 # 用法：butler_commit
@@ -51,6 +59,7 @@ board_register() {
     echo "❌ 用法: board_register <session> <task> [jsonl-prefix]" >&2
     return 1
   fi
+  session=$(board_basename "$session")   # normalize 到基名（board 逻辑主键，避免后缀漂移变体行）
   local now hhmm row
   now=$(date '+%Y-%m-%d %H:%M')
   hhmm="${now##* }"
@@ -97,6 +106,7 @@ board_refresh_timestamp() {
     echo "❌ 用法: board_refresh_timestamp <session>" >&2
     return 1
   fi
+  session=$(board_basename "$session")   # normalize 到基名（board 逻辑主键）
   local now
   now=$(date '+%Y-%m-%d %H:%M')
 
@@ -136,38 +146,48 @@ board_move_to_history() {
     return 1
   fi
 
-  # race 防护 v2（5-28 修）：用完整 summary line 做 exact match，避免跨日同 session 误判
+  # H2 分层：活跃段始终在根板（$BOARD）删行；收工历史按 board_route 路由到目标板
+  # （projects.conf 默认空 → board_route 恒返根板 = 零行为变化）。
+  local hist; hist=$(board_route "$session" 2>/dev/null || echo "$BOARD")
+  [[ -z "$hist" ]] && hist="$BOARD"
+
+  # race 防护 v2：用完整 summary line 做 exact match，避免跨日同 session 误判
   # 旧版 `grep -F "$session"` 只看 session 名，跨日多次完工撞历史段老条目就跳过 → 新条目永远插不进
   # 修：grep -F -x exact-line 匹配，只防御"同一行 summary 重复调用"的真正 race（worker 自搬 + 管家又调）
   local exact_match
-  exact_match=$(awk '/^## 历史活跃/,0' "$BOARD" 2>/dev/null | grep -F -x -- "$summary" || true)
+  exact_match=$(awk '/^## 历史活跃/,0' "$hist" 2>/dev/null | grep -F -x -- "$summary" || true)
   if [ -n "$exact_match" ]; then
     echo "ℹ️  完全相同的 summary 行已在「历史活跃」段（重复调用），跳过"
     echo "   命中行：$exact_match"
     return 0
   fi
 
-  # awk：删活跃段中 | `<session>` | 行 + 追加 summary 到 ## 历史活跃 下方紧贴
-  # 注意：summary 含 backticks 等特殊字符，用 -v 传字符串而非 shell substitution
+  # H2 分层：① 删活跃行始终在根板 $BOARD；② 追加历史到路由板 $hist。
+  # 默认 hist == BOARD（projects.conf 空）→ 顺序两 pass 落同一文件，等价旧单 pass 行为。
+  # 注意：summary 含 backticks 等特殊字符，用 -v 传字符串而非 shell substitution。
   local tmp
+  # ① 删根板活跃段中 | `<session>` | 行
   tmp=$(mktemp)
-  awk -v session="$session" -v summary="$summary" '
+  awk -v session="$session" '
+    $0 ~ "^\\| `" session "` \\|" { next }
+    { print }
+  ' "$BOARD" > "$tmp" && mv "$tmp" "$BOARD"
+
+  # ② 追加 summary 到路由板 ## 历史活跃 段顶部紧贴首个 `- ` 条目前
+  tmp=$(mktemp)
+  awk -v summary="$summary" '
     /^## 历史活跃/ && !done_insert {
       print
-      # 跳过紧跟着的 quote block (`> ...`) 和空行，找首个 `- ` 条目前插入
-      header_done = 1
       done_insert = 1
       print_summary = 1
       next
     }
-    header_done && print_summary && /^- / {
+    done_insert && print_summary && /^- / {
       print summary
       print_summary = 0
       print
       next
     }
-    # 活跃段中含 | `<session>` | 的行：删除
-    $0 ~ "^\\| `" session "` \\|" { next }
     { print }
     END {
       # 兜底：如果历史段全空（没 - 条目），summary 还没打印 → 末尾追加
@@ -175,7 +195,31 @@ board_move_to_history() {
         print summary
       }
     }
-  ' "$BOARD" > "$tmp" && mv "$tmp" "$BOARD"
+  ' "$hist" > "$tmp" && mv "$tmp" "$hist"
 
-  ${GIT_WRAPPER} add-commit "${BOARD#${PROJECT_ROOT}/}" -m "docs(board): $session 搬历史活跃段"
+  # commit：根板必带；路由到项目板时一并带（去重）
+  local files="${BOARD#${PROJECT_ROOT}/}"
+  [[ "$hist" != "$BOARD" ]] && files="$files ${hist#${PROJECT_ROOT}/}"
+  ${GIT_WRAPPER} add-commit $files -m "docs(board): $session 搬历史活跃段"
+}
+
+# ========== 5. board_set_summary ==========
+# worker 刷新自己在 board 上 auto 栏「总结:"..."」字段（board-field-autofill）。
+# 替代 daemon 每 tick LLM 提炼：总结字段改由 worker 在初始化（目标）/ 收工（成果）自填。
+# 复用 chore-monitor-board-upsert summary=（sanitize 截 60 字 + auto 栏 merge 保其它字段）。
+# 用法：board_set_summary <session> "<一句话总结>"
+board_set_summary() {
+  local session="$1"
+  local summary="$2"
+  if [ -z "$session" ] || [ -z "$summary" ]; then
+    echo "❌ 用法: board_set_summary <session> \"<一句话总结>\"" >&2
+    return 1
+  fi
+  session=$(board_basename "$session")   # normalize 到基名（board 逻辑主键）
+  if ! command -v chore-monitor-board-upsert >/dev/null 2>&1; then
+    echo "❌ board_set_summary: chore-monitor-board-upsert 不可用" >&2
+    return 1
+  fi
+  # chore-monitor-board-upsert 自带 NOROW 兜底（不在活跃段 → 打印 NOROW exit 0，不报错）
+  chore-monitor-board-upsert "$session" summary="$summary"
 }
