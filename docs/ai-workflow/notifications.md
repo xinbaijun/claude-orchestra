@@ -29,7 +29,7 @@
 
 **触发条件**：
 
-- `/done` Step 7.6（仅完工分支，资源置 ⚪）
+- `/done` Step 7（完工分支 `--notify`，状态置 ⚪）
 - `/catchup` Step 1.6（仅 commit 真有落地）
 
 `/catchup` 跟 `/done` 等价但**触发条件不同**：/done 仅完工（⚪）才推；/catchup 只要有 commit 就推（中场进度也算 push 一次，让管家及时看到 worker 在动）。

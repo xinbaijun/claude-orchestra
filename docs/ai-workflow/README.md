@@ -13,11 +13,11 @@
 | 文件 | 干什么用 | 谁写 | 何时写/读 |
 |---|---|---|---|
 | [`workflow.md`](workflow.md) | 整套工作流的总览地图（阶段 / 角色 / 触发方式 / 文档分工） | 用户 + Claude 共同维护 | `/butler` 启动时必读；用户随时翻阅 |
-| [`resume_here.md`](resume_here.md) | 未完成任务索引，下次会话从最上面那条接手 | Claude | 用户发出**中止信号**时，或主动打 `/done` |
+| [`resume_here.md`](resume_here.md) | 未完成任务索引，下次会话从最上面那条接手 | Claude | 任务没干完要中止时，或走 `/done` 流程时 |
 | [`pending_questions.md`](pending_questions.md) | 集中收所有"需要用户拍板"的问题 | Claude | 对话里问的同时**必须同步追加**到这里，不要只在对话里问完算 |
 | [`pending_tests.md`](pending_tests.md) | 待测试队列（代码已改但当场没法测：真机 / iOS / Android / 长跑） | Claude | 改完代码当场没法测时立即追加；测过即删 |
 | [`session_board.md`](session_board.md) | 当前活跃对话面板（一张表看清谁在干啥/卡哪/最后什么时候动） | Claude | 每次 commit 建议 / `/catchup` / `/done` 时 upsert 本会话那行；管家启动必读 |
-| [`notifications.md`](notifications.md) | worker `/done` push 给管家的事件流（append-only） | worker | `/done` Step 7.6（仅完工分支）/ `/catchup` Step 1.6（仅 commit 落地） |
+| [`notifications.md`](notifications.md) | worker `/done` push 给管家的事件流（append-only） | worker | `/done` Step 7（完工分支 `--notify`）/ `/catchup` Step 1.6（仅 commit 落地） |
 | [`butler_decisions.md`](butler_decisions.md) | 管家决策 audit trail（append-only） | 管家自己 | 管家做决策当下立即 Edit append |
 | [`known_pitfalls.md`](known_pitfalls.md) | 域特定坑点库（splash / 原生 / SDK / 构建等） | Claude | 撞到诡异问题事后写 |
 
@@ -27,8 +27,8 @@
 
 | 位置 | 作用 |
 |---|---|
-| `/CLAUDE.md` 顶部「⚠️ 最高优先级」段 | 列了所有结束信号短语，触发收尾流程 |
-| `/.claude/commands/done.md` | `/done` 命令的 10 步 SOP |
+| `/CLAUDE.md` 顶部「⚠️ 最高优先级」段 | 收尾只认显式 `/done`（不做语义猜测），打了必须完整走完 |
+| `/.claude/commands/done.md` | `/done` 命令的 8 步 SOP |
 | `/.claude/commands/butler.md` | `/butler` 命令的 5 段 SOP |
 | `/.claude/commands/dispatch.md` | `/dispatch` 命令的 6 步派单 SOP |
 | `/.claude/commands/peek.md` | `/peek` 命令的 4 步巡视 SOP |

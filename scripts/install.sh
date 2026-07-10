@@ -87,6 +87,12 @@ install_launcher board_set_summary        ${PROJECT_ROOT}/scripts/board_set_summ
 # 注：board-name.sh / board-route.sh / resolve-target.sh 是 source 用的共享 lib，
 # 不装 launcher（被 butler-helpers.sh / talk / tpush 按 ${PROJECT_ROOT}/scripts/ source）。
 
+# ---- append-only 状态文件写入工具 ----
+# stamp-append：带真时间戳往决策/事件流文件（butler_decisions / <project>-decisions）顶插一条
+# changes-append：往 claude_changes 变更历史档（中央层/项目层两层路由）append 条目 + 超阈自动归档
+install_launcher stamp-append              ${PROJECT_ROOT}/scripts/stamp-append
+install_launcher changes-append            ${PROJECT_ROOT}/scripts/changes-append
+
 # ---- sshfs fail-fast 健康检测（5-28 落地：cc Bash 进死挂载点防 D state）----
 # C.2 inline：sshfs 死时也要能跑 → inline_launcher 自包含
 inline_launcher sshfs-check               ${PROJECT_ROOT}/scripts/sshfs-check

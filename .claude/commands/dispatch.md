@@ -138,7 +138,7 @@ description: 标准化派单流程 —— 项目背景摸排 + 反问澄清（�
 
 走 `/catchup` 3 步：commit + 待测登记（`pending_tests.md`）+ 待答登记（`pending_questions.md`）。
 
-**不要自动走 /done**。/done 10 步含"任务完结"语义，会触发管家反射式 kill 丢失热 context。/done 由用户拍板触发。
+**不要自动走 /done**。/done 8 步含"任务完结"语义，完工回报后派单人会 `kill-worker` 收回、丢失热 context。/done 由用户拍板触发。
 ```
 
 **写完 prompt 文件后，给用户列一段简短摘要 4 行**（不要贴完整 prompt 100+ 行）：

@@ -13,6 +13,8 @@
 #
 # 防呆：
 #   - <session> 必须存在（tmux has-session 校验）；不存在拒绝（避免误 kill 名字相近的）
+#   - 精确名 miss → 剥 -L<n>-F<n> 后缀按基名 fuzzy 匹配 live session（治 daemon -F 后缀漂移致旧名失效）；
+#     唯一命中直接 kill，多候选列名单拒绝执行
 #   - 拒绝 kill 服务 session：${SERVICE_SESSION} / chore-runner / chore-monitor（butler 自己也拒）
 #   - summary 必传 + 必须含 ⚪/✅/❌ 任一 emoji 或 unicode 等价物（强制留有意义记录，杜绝空白历史段）
 #   - 两件套**任一失败不阻断**后面（kill 成功才算大势已去，board 失败 log 警告）
@@ -25,8 +27,16 @@
 #   2  session 不存在 / 是服务 session（拒绝）
 #   3  kill-session 失败（罕见，tmux race）
 #   4  kill 成功但 board 失败（warning 已 stderr）
+#   5  fuzzy 基名匹配到多个 live session（同基名撞车）→ 列候选拒绝执行，未 kill
 
 set -uo pipefail
+
+# resolve_target（治 daemon F 自适应降频 rename -F<n> 后缀后调用方拿旧名 target 不存在。
+# kill 不可逆 → fuzzy 基名多候选时不直接 kill，见下方 RESOLVE_KIND==fuzzy 段）
+_RT_LIB="$(dirname "${BASH_SOURCE[0]}")/resolve-target.sh"
+[[ -f "$_RT_LIB" ]] || _RT_LIB=${PROJECT_ROOT}/scripts/resolve-target.sh
+# shellcheck source=/dev/null
+source "$_RT_LIB"
 
 if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
   cat <<EOF
@@ -53,10 +63,18 @@ if [[ $# -lt 2 ]]; then
   exit 1
 fi
 
-SESSION="$1"
+INPUT="$1"
 SUMMARY="$2"
 
-# session 名校验：拒服务 session
+# resolve：精确名 miss → 剥 -L<n>-F<n> 后缀按基名匹配 live session（治 daemon -F 漂移）。
+# resolve 失败 = 真不存在；resolved 名进下面守卫 + fuzzy 分支。
+resolve_target "$INPUT" || {
+  echo "❌ session 不存在: $INPUT（tmux ls 看下；名字打错？daemon 改了 -F 后缀致旧名失效但基名也没匹到？）" >&2
+  exit 2
+}
+SESSION="$RESOLVE_OUT"
+
+# session 名校验：拒服务 session（在 resolved 名上跑，防 fuzzy/passthrough 命中服务 window）
 case "$SESSION" in
   ${SERVICE_SESSION}|chore-runner|chore-monitor|butler|${SERVICE_SESSION}:*)
     echo "❌ 拒绝 kill 服务 session: $SESSION（butler / chore-runner / chore-monitor / ${SERVICE_SESSION} 是常驻 service worker）" >&2
@@ -71,7 +89,30 @@ if [[ "$SESSION" != ${SESSION_PREFIX}* ]]; then
   exit 2
 fi
 
-# session 存在校验
+# fuzzy 处理：resolve (5) 的匹配 regex 是全锚定 ^<base>-L[012]-F[0-4]$ —— 只会命中
+# 同基名不同后缀，匹不到"名字相近的非预期 session"。真正的风险只有「同基名多个 live
+# session 撞车」（异常态，如 revive --as 双胞胎）。
+# → 唯一命中：直接 kill，打印 resolved trace（源项目实测：强制二次确认时大量调用方
+#   被迫先 tmux ls 探全名再重跑，两跳净亏）；≥2 候选：列全名单拒绝执行，让调用方挑。
+if [[ "${RESOLVE_KIND:-}" == "fuzzy" ]]; then
+  _base="${INPUT%-L[0-9]-F[0-9]}"
+  _cands=$(tmux ls -F '#{session_name}' 2>/dev/null | grep -E "^${_base}-L[012]-F[0-4]$")
+  _n=$(printf '%s\n' "$_cands" | grep -c . || true)
+  if (( _n == 1 )); then
+    echo "ℹ️  resolved: $INPUT → $SESSION（基名唯一命中，直接 kill）"
+    echo "$(date '+%F %T') kill-worker $INPUT FUZZY-UNIQUE → $SESSION" >> /tmp/kill-worker.log 2>/dev/null || true
+  else
+    cat >&2 <<EOF
+⚠️  '$INPUT' 基名匹配到 $_n 个 live session（异常态，同基名撞车）：
+$_cands
+    kill 不可逆，确认目标后用精确名重跑：kill-worker <精确名> "<summary>"
+EOF
+    echo "$(date '+%F %T') kill-worker $INPUT FUZZY-MULTI($_n) → 拒绝" >> /tmp/kill-worker.log 2>/dev/null || true
+    exit 5
+  fi
+fi
+
+# session 存在校验（exact/passthrough path；fuzzy 已上面处理）
 if ! tmux has-session -t "$SESSION" 2>/dev/null; then
   echo "❌ session 不存在: $SESSION（tmux ls 看下；名字打错？）" >&2
   exit 2

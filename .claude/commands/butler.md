@@ -82,7 +82,7 @@ description: 进入"管家模式"——只读所有状态文档，汇总现状�
 
 ## 📢 最近完工通知（来自 notifications.md「通知流」段顶部 20 条）
 
-worker `/done` 走完 Step 7.6 时 push 上来的完工事件。原条目格式 `- 时间 | session | commit | 一句话结果`。
+worker `/done` 走完 Step 7（完工分支 `--notify`）时 push 上来的完工事件。原条目格式 `- 时间 | session | commit | 一句话结果`。
 
 按时间倒序列出（最新在上）。
 

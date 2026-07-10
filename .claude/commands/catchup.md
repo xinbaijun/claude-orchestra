@@ -9,7 +9,7 @@ description: 中场补漏 —— 执行 commit / 登记待测项 / 登记待答�
 - ✅ 待测项登记（改完代码当场没法测但漏登 `pending_tests.md`）
 - ✅ 待答问题登记（对话里问过用户但漏登 `pending_questions.md`）
 
-**不做**：resume_here.md 更新、变更日志写日志、主动问"还有没忘的吗" —— 这些是 `/done` 才做的事。
+**不做**：resume_here.md 更新、变更日志写日志、回报派单人等收回 —— 这些是 `/done` 才做的事。
 
 如果本次会话**什么代码都没改**（纯讨论 / 纯阅读 / 纯改流程文档），直接告诉用户「本会话无代码改动，无需盘点」即可，跳过下面流程。
 
@@ -122,7 +122,7 @@ EOF
 
 **为啥重要**：管家 `/butler` Step 1 必读 notifications.md 最后 20 条，Step 2 输出「📢 最近完工通知」段。/dispatch SOP 已改成走 `/catchup` 而非 `/done`（保留 hot context），如果本步不 append，管家就收不到 push 通知。
 
-> 跟 `/done` Step 7.6 等价但**触发条件不同**：/done 仅完工（⚪）才推；/catchup 只要有 commit 就推（中场进度也算 push 一次，让管家及时看到 worker 在动）。
+> 跟 `/done` Step 7（完工分支 `--notify`）等价但**触发条件不同**：/done 仅完工（⚪）才推；/catchup 只要有 commit 就推（中场进度也算 push 一次，让管家及时看到 worker 在动）。
 
 ## Step 2 — 检查待测项
 

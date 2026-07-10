@@ -180,6 +180,8 @@ else
       "Bash(board_refresh_timestamp:*)",
       "Bash(board_move_to_history:*)",
       "Bash(board_set_summary:*)",
+      "Bash(stamp-append:*)",
+      "Bash(changes-append:*)",
       "Bash(gen-pb-handoff:*)",
       "Bash(kill-worker:*)",
       "Bash(sshfs-check)",
@@ -200,7 +202,8 @@ else
       "Edit(docs/ai-workflow/butler_decisions.md)",
       "Edit(docs/ai-workflow/resume_here.md)",
       "Edit(docs/ai-workflow/pending_tests.md)",
-      "Edit(docs/ai-workflow/pending_questions.md)"
+      "Edit(docs/ai-workflow/pending_questions.md)",
+      "Edit(docs/ai-workflow/claude_changes.md)"
     ]
   }
 }

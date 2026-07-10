@@ -1,0 +1,274 @@
+#!/bin/bash
+# changes-append — 往 claude_changes 变更历史档 append 一条多行条目 + 写入时超阈自动归档
+#（取代「开局 wc -l 提醒 + 人工归档」机制；stamp-append 同族）
+#
+# 两层路由（键 = 谁派的，不看 cwd，不存在双写）：
+#   central   = 中央层 docs/ai-workflow/claude_changes.md
+#               ——管家（butler）直派的 worker / 独立任务对话完工时写这里
+#   <项目名>  = 项目层 docs/ai-workflow/<项目名>-claude_changes.md
+#               ——项目管家（PB）派出的子 worker 写这里（多项目 monorepo 用；
+#                 文件不存在会按该命名规则自动创建，单项目仓只用 central 即可）
+#
+# 用法：
+#   cat <<'EOF' | changes-append <central|项目名> "<条目标题>" [flags]
+#   ### 新建文件
+#   - path：说明
+#   ...（条目正文 markdown，不要自带 "## 日期 — 标题" 头，脚本生成）
+#   EOF
+#
+#   --date YYYY-MM-DD 覆盖标题日期（缺省 date 真时间取，禁脑补）
+#   --threshold N     归档阈值行数（默认 1500）；append 后超阈 → 自动切最老整段条目入 _archive
+#   --no-archive      本次只 append 不做归档检测
+#   --dry-run         只打印将插入的条目与位置（含归档预判），不写文件
+#
+# 行为：
+#   - 插入点 = 第一条日期条目（`## 20xx-xx-xx — ...`）之上（最新在上）；
+#     无日期条目 → 末尾追加（种子文件的「## 变更流」等结构段头之后）
+#   - 归档：切**最老的整段条目**（文件底部往上，条目为单位不切半条）到阈值一半以下；
+#     「## 变更流」等非日期段头的结构段不动；刚写入的最新条目永不被归档
+#   - 归档落点：docs/_archive/claude_changes/（central）；docs/_archive/claude_changes/<项目名>/（项目层）
+#   - 切片文件带元数据头（归档自/覆盖区间/条数/关键词/入档日期）
+#     + 归档目录 README「📚 归档清单（TOC）」补一行（首次归档自动生成 README）
+#   - 本工具只写文件不 commit：commit 由调用方按各自惯例落地；若 docs/_archive/ 在
+#     .gitignore 内（模板默认如此）则切片天然不入库，否则记得随下次 ${GIT_WRAPPER} commit 带上
+#   - flock 防多 worker 并发写（/tmp/changes-append.lock）
+#
+# 测试 hermetic 重定向（仅供测试脚本，生产勿用）：
+#   CHANGES_APPEND_FILE=<path> CHANGES_APPEND_ARCHIVE_DIR=<path>
+#
+# 输出：✅ changes-append: <file> ← "## <date> — <title>"（N 行）
+#       [📦 已归档 M 条 → <slice>（README TOC 已补行）]
+
+set -uo pipefail
+
+TARGET=""; TITLE=""; DATE_OVERRIDE=""; THRESHOLD=1500; NO_ARCHIVE=0; DRY=0
+POS=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --date)      DATE_OVERRIDE="${2:?--date 后跟 YYYY-MM-DD}"; shift 2 ;;
+    --threshold) THRESHOLD="${2:?--threshold 后跟行数}"; shift 2 ;;
+    --no-archive) NO_ARCHIVE=1; shift ;;
+    --dry-run)   DRY=1; shift ;;
+    -F)          [[ "${2:-}" == "-" ]] || { echo "❌ -F 只支持 '-'（stdin）" >&2; exit 1; }; shift 2 ;;
+    -*) echo "❌ 未知 flag: $1" >&2; exit 1 ;;
+    *)
+      if (( POS == 0 )); then TARGET="$1"; POS=1
+      elif (( POS == 1 )); then TITLE="$1"; POS=2
+      else echo "❌ 多余位置参数: $1（标题含空格记得整体加引号）" >&2; exit 1
+      fi
+      shift ;;
+  esac
+done
+
+[[ -z "$TARGET" || -z "$TITLE" ]] && {
+  echo "❌ 用法: cat <<'EOF' | changes-append <central|项目名> \"<标题>\" [--date D] [--threshold N] [--no-archive] [--dry-run]" >&2
+  exit 1
+}
+
+# ---- 目标解析（含测试重定向）----
+WORKFLOW_DIR="${PROJECT_ROOT}/docs/ai-workflow"
+if [[ -n "${CHANGES_APPEND_FILE:-}" ]]; then
+  FILE="$CHANGES_APPEND_FILE"
+  ARCHIVE_DIR="${CHANGES_APPEND_ARCHIVE_DIR:?测试重定向须同时给 CHANGES_APPEND_ARCHIVE_DIR}"
+  ARCHIVE_FROM_LABEL="$FILE"
+elif [[ "$TARGET" == "central" ]]; then
+  FILE="$WORKFLOW_DIR/claude_changes.md"
+  ARCHIVE_DIR="${PROJECT_ROOT}/docs/_archive/claude_changes"
+  ARCHIVE_FROM_LABEL="claude_changes.md（中央层）"
+  [[ -f "$FILE" ]] || { echo "❌ 中央层文件不存在: $FILE（模板自带种子，检查是否被移走）" >&2; exit 1; }
+else
+  FILE="$WORKFLOW_DIR/${TARGET}-claude_changes.md"
+  ARCHIVE_DIR="${PROJECT_ROOT}/docs/_archive/claude_changes/$TARGET"
+  ARCHIVE_FROM_LABEL="${TARGET}-claude_changes.md（项目层）"
+  if [[ ! -f "$FILE" ]]; then
+    # 项目层首用自动建档（不报死；schema 说明照中央层种子精简版）
+    mkdir -p "$WORKFLOW_DIR"
+    {
+      echo "# Claude Changes Log — $TARGET 项目层变更历史档"
+      echo
+      echo "> **只写不读**：历史归档，供后续回查/grep 用，会话开局不默认读。"
+      echo "> **谁写（路由键=谁派的，不看 cwd）**：本项目 PB 派出的子 worker 完工时 append 一条"
+      echo "> （推荐 \`changes-append $TARGET\`）；管家直派的 worker / 独立任务写中央层 \`claude_changes.md\`。"
+      echo "> 条目格式见中央层种子头部说明，最新在上。"
+      echo
+      echo "---"
+      echo
+      echo "## 变更流"
+      echo
+      echo "<!-- 真实条目从下面追加，最新在上（changes-append 自动定位） -->"
+    } > "$FILE"
+    echo "ℹ️  项目层首用，已按命名规则创建: $FILE"
+  fi
+fi
+
+# ---- 正文（stdin heredoc）----
+if [[ -t 0 ]]; then
+  echo "❌ 条目正文从 stdin 读（heredoc 进），当前 stdin 是终端。用法见脚本头。" >&2
+  exit 1
+fi
+BODY=$(cat)
+if [[ "$BODY" =~ ^##[[:space:]] ]]; then
+  echo "❌ 正文不要自带 '## ...' 条目头（脚本按 date 真时间生成），去掉后重跑" >&2
+  exit 1
+fi
+
+DATE="${DATE_OVERRIDE:-$(date '+%Y-%m-%d')}"
+[[ "$DATE" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || { echo "❌ 日期格式须 YYYY-MM-DD: $DATE" >&2; exit 1; }
+HEADER="## $DATE — $TITLE"
+
+ENTRY="$HEADER
+
+$BODY"
+ENTRY_LINES=$(( $(wc -l <<< "$ENTRY") ))
+
+# ---- 插入点：第一条日期条目 `^## 20xx-` 之上；无 → EOF ----
+# （只认日期条目头，种子文件的「## 变更流」等结构段头不算——保证条目落在结构段之内）
+FIRST_H=$(grep -nE '^## 20[0-9]{2}-' "$FILE" | head -1 | cut -d: -f1 || true)
+
+if (( DRY == 1 )); then
+  if [[ -n "$FIRST_H" ]]; then
+    echo "DRY changes-append → $FILE（L$FIRST_H 首条日期条目之上插入，$ENTRY_LINES 行）:"
+  else
+    echo "DRY changes-append → $FILE（无既有日期条目，末尾追加，$ENTRY_LINES 行）:"
+  fi
+  sed 's/^/  /' <<< "$ENTRY"
+  if (( NO_ARCHIVE == 0 )); then
+    PROJ=$(( $(wc -l < "$FILE") + ENTRY_LINES + 1 ))
+    (( PROJ > THRESHOLD )) && echo "DRY 归档预判：写入后 ~$PROJ 行 > 阈值 $THRESHOLD → 将自动切最老条目至 ≤$(( THRESHOLD / 2 )) 行"
+  fi
+  exit 0
+fi
+
+# ---- 并发锁 ----
+exec 9>"/tmp/changes-append.lock"
+flock -w 15 9 || { echo "❌ 拿锁超时（15s）：别的 changes-append 正在写，稍后重试" >&2; exit 1; }
+
+tmp=$(mktemp)
+if [[ -n "$FIRST_H" ]]; then
+  { head -n $(( FIRST_H - 1 )) "$FILE"; printf '%s\n\n' "$ENTRY"; tail -n +"$FIRST_H" "$FILE"; } > "$tmp"
+else
+  { cat "$FILE"; [[ -s "$FILE" ]] && echo; printf '%s\n' "$ENTRY"; } > "$tmp"
+fi
+mv "$tmp" "$FILE"
+echo "✅ changes-append: $FILE"
+echo "   $HEADER（$ENTRY_LINES 行）"
+
+(( NO_ARCHIVE == 1 )) && exit 0
+
+# ---- 写入时归档检测 ----
+TOTAL=$(wc -l < "$FILE")
+(( TOTAL <= THRESHOLD )) && exit 0
+KEEP_TARGET=$(( THRESHOLD / 2 ))
+
+# 条目边界：日期条目 = `^## 20xx-` 起；结构段（## 变更流 等非日期段头）原地不动不归档。
+# python3 做块切分（bash 逐行太脆）
+ARCHIVE_PLAN=$(python3 - "$FILE" "$KEEP_TARGET" <<'PYEOF'
+import re, sys
+path, keep_target = sys.argv[1], int(sys.argv[2])
+lines = open(path, encoding='utf-8').readlines()
+starts = [i for i, l in enumerate(lines) if l.startswith('## ')]
+if not starts:
+    sys.exit(0)
+blocks = []  # (start, end_excl, is_date, date)
+bounds = starts + [len(lines)]
+for i, s in enumerate(starts):
+    m = re.match(r'## (20\d\d-\d\d-\d\d)', lines[s])
+    blocks.append((s, bounds[i + 1], bool(m), m.group(1) if m else ''))
+date_idx = [i for i, b in enumerate(blocks) if b[2]]
+if len(date_idx) <= 1:
+    sys.exit(0)  # 只剩最新一条（刚写入的），永不归档
+total = len(lines)
+victims = []
+# 从底部往上收最老条目；跳过结构段；最顶部日期条目（=最新，刚写入的）永不收
+for i in reversed(date_idx[1:]):
+    if total <= keep_target:
+        break
+    s, e, _, d = blocks[i]
+    victims.append(i)
+    total -= (e - s)
+if not victims:
+    sys.exit(0)
+victims_set = set(victims)
+dates = sorted(blocks[i][3] for i in victims)
+titles = []
+for i in sorted(victims_set):  # 文件序（最新在上）
+    titles.append(lines[blocks[i][0]].rstrip('\n').removeprefix('## '))
+# 输出协议：行1 起始日期 行2 结束日期 行3 条数 行4 关键词行 行5 剩余行数，之后
+# --8<-- 分隔，先归档内容（文件序），再 --8<-- 分隔，再保留内容
+kw = '、'.join(t.split(' — ', 1)[-1][:24] for t in titles[:12])
+if len(titles) > 12:
+    kw += f' 等 {len(titles)} 条'
+keep_lines, arch_lines = [], []
+for i, b in enumerate(blocks):
+    seg = lines[b[0]:b[1]]
+    (arch_lines if i in victims_set else keep_lines).extend(seg)
+prologue = lines[:starts[0]]
+sys.stdout.write(f"{dates[0]}\n{dates[-1]}\n{len(victims)}\n{kw}\n{total}\n")
+sys.stdout.write('--8<--ARCH--8<--\n')
+sys.stdout.writelines(arch_lines)
+sys.stdout.write('--8<--KEEP--8<--\n')
+sys.stdout.writelines(prologue)
+sys.stdout.writelines(keep_lines)
+PYEOF
+)
+[[ -z "$ARCHIVE_PLAN" ]] && exit 0   # 无可归档条目（如单条巨条目）→ 如实不动
+
+META=$(sed -n '1,5p' <<< "$ARCHIVE_PLAN")
+D_FROM=$(sed -n 1p <<< "$META"); D_TO=$(sed -n 2p <<< "$META")
+N_ARCH=$(sed -n 3p <<< "$META"); KW=$(sed -n 4p <<< "$META"); REMAIN=$(sed -n 5p <<< "$META")
+ARCH_CONTENT=$(sed -n '/^--8<--ARCH--8<--$/,/^--8<--KEEP--8<--$/p' <<< "$ARCHIVE_PLAN" | sed '1d;$d')
+KEEP_CONTENT=$(sed -n '/^--8<--KEEP--8<--$/,$p' <<< "$ARCHIVE_PLAN" | sed '1d')
+
+mkdir -p "$ARCHIVE_DIR"
+SLICE_BASE="${D_FROM}_to_${D_TO}"
+SLICE="$ARCHIVE_DIR/$SLICE_BASE.md"
+n=2
+while [[ -e "$SLICE" ]]; do SLICE="$ARCHIVE_DIR/${SLICE_BASE}_$n.md"; n=$((n+1)); done
+SLICE_NAME=$(basename "$SLICE")
+
+TODAY=$(date '+%Y-%m-%d')
+{
+  echo "> **归档自** $ARCHIVE_FROM_LABEL（changes-append 写入时自动归档）"
+  echo "> **覆盖区间：** $D_FROM ~ $D_TO"
+  echo "> **包含：** $N_ARCH 条变更（原文未压缩）"
+  echo "> **关键词：** $KW"
+  echo "> **入档日期：** $TODAY"
+  echo
+  printf '%s\n' "$ARCH_CONTENT"
+} > "$SLICE"
+
+tmp=$(mktemp)
+printf '%s\n' "$KEEP_CONTENT" > "$tmp"
+mv "$tmp" "$FILE"
+
+# README TOC 补行（无 README → 生成最小版）
+README="$ARCHIVE_DIR/README.md"
+TOC_ROW="| [\`$SLICE_NAME\`]($SLICE_NAME) | $D_FROM ~ $D_TO | $N_ARCH 条 | $KW |"
+if [[ ! -f "$README" ]]; then
+  {
+    echo "# claude_changes 历史归档（$ARCHIVE_FROM_LABEL）"
+    echo
+    echo "> \`changes-append\` 写入时自动切片（阈值超限切最老整段条目，原文不压缩不总结）。"
+    echo "> 命名 = 切片内最早~最晚条目日期。"
+    echo
+    echo "## 📚 归档清单（TOC）"
+    echo
+    echo "| 归档文件 | 覆盖区间 | 条数 | 关键词 |"
+    echo "|---|---|---|---|"
+    echo "$TOC_ROW"
+  } > "$README"
+else
+  if grep -q '^|---' "$README"; then
+    # 在最后一个表格行之后插入（TOC 表位于文件尾部）
+    LAST_ROW=$(grep -n '^|' "$README" | tail -1 | cut -d: -f1)
+    tmp=$(mktemp)
+    { head -n "$LAST_ROW" "$README"; echo "$TOC_ROW"; tail -n +$(( LAST_ROW + 1 )) "$README"; } > "$tmp"
+    mv "$tmp" "$README"
+  else
+    printf '\n%s\n' "$TOC_ROW" >> "$README"
+  fi
+fi
+
+echo "📦 已归档 $N_ARCH 条（$D_FROM ~ $D_TO）→ $SLICE"
+echo "   本体 $TOTAL → $REMAIN 行（阈值 $THRESHOLD / 目标 ≤$KEEP_TARGET）；README TOC 已补行"
+echo "   ℹ️ docs/_archive/ 默认在 .gitignore 内切片不入库；如你项目要入库，下次 commit 记得带上 $SLICE_NAME + README.md"

@@ -140,26 +140,22 @@ Step 3   列候选的待答问题（让用户决定要不要登 pending_question
 
 ### 阶段 4 — 收工 `/done`
 
-**触发方式（任一）：**
+**触发方式只有一个（源项目 2026-07 口径收紧）：**
 
-- 用户主动打 **`/done`**
-- 用户说结束信号（CLAUDE.md 顶部「⚠️ 最高优先级」段列了所有触发短语）
-- Claude 自己识别一个功能完工
+- 用户显式打 **`/done`**（或中文别名 `/收工`）。口语结束话语一律不触发，不做语义猜测——最多回一句「要收尾请打 /done」然后待命。
 
-**强制走 10 步**（详见 `.claude/commands/done.md`）：
+**强制走 8 步**（详见 `.claude/commands/done.md`）：
 
 ```
-1. 盘点本次改动
-2. 写变更日志（功能/Bug，有改才写，如项目有此文件）
-3. 更新 pending_tests.md（新增待测 / 删完成的）
-4. 检查 resume_here.md（没干完进栈 / 干完出栈）
-5. 检查 pending_questions.md（新问题入队 / 答完出队）
-6. 业务侧附加（如适用）
-7. 工作日志 + 执行 commit
-7.5. upsert session_board.md：完工→搬历史活跃 / 没干完→留 board 上更新状态
-7.6. append notifications.md（仅完工分支，push 完工事件给管家）
-8. 主动问"还有没忘的吗"
-8.5. tmux send-keys 给管家 push 完工通知
+0. （推荐）worker-closeout-scan 前置摸排
+1. 更新中央 claude_changes.md（推荐 changes-append central；只写不读）
+2. 更新 pending_tests.md（新增待测 / 测毕翻勾移已测段）
+3. 检查 resume_here.md（没干完进栈 / 干完出栈）
+4. 检查 pending_questions.md（新问题编号占位入队 / 答完出队）
+5. （已裁撤，编号占位——全流程零等待点，不主动问补漏）
+6. 工作日志 + 执行 commit
+7. worker-finalize-board 一行（board upsert + notifications append）
+8. 回报派单人（--talk-butler / talk 一条，含 session/commit/成果/jsonl 四要素）→ 等派单人 kill-worker 收回，不自 kill
 ```
 
 ---
@@ -173,7 +169,7 @@ ${PROJECT_ROOT}/
 │   ├── settings.json                      Notification hook + 通用 allow rules
 │   ├── settings.local.json                项目个人配置（.gitignore，init.sh 生成）
 │   └── commands/
-│       ├── done.md / 收工.md              /done 命令的 10 步收尾 SOP
+│       ├── done.md / 收工.md              /done 命令的 8 步收尾 SOP
 │       ├── butler.md / 管家.md            /butler 命令的 5 段摘要
 │       ├── dispatch.md / 派单.md          /dispatch 命令的 6 步派单 SOP（仅管家）
 │       ├── peek.md / 巡视.md              /peek 命令的 4 步巡视 SOP（仅管家）
@@ -199,10 +195,11 @@ ${PROJECT_ROOT}/
         ├── session_board.md               活跃对话面板（5-10 分钟粒度灰盒）
         ├── notifications.md               worker /done → 管家 push 渠道（append-only）
         ├── butler_decisions.md            管家决策 audit trail（append-only）
+        ├── claude_changes.md              变更历史档（只写不读，changes-append 写入）
         └── known_pitfalls.md              域特定坑点库
 ```
 
-**8 个状态文件的生命周期对比：**
+**9 个状态文件的生命周期对比：**
 
 | 文件 | 结构 | 何时写 | 何时清 | 归档 |
 |---|---|---|---|---|
@@ -211,8 +208,9 @@ ${PROJECT_ROOT}/
 | `pending_questions.md` | 队列 | 对话里遇到时 | 答完勾掉，定期清 | 不归档 |
 | `pending_tests.md` | 队列 | 改完代码当场没法测 | 测过即删 | 不归档（事实由 git 见证）|
 | `session_board.md` | 表格 | 开头注册 + commit/catchup/done upsert | 完工搬历史活跃段 | 不归档 |
-| `notifications.md` | append-only 事件流（栈，新在上） | /done Step 7.6（仅完工）/ /catchup Step 1.6（仅 commit 落地） | 不修改过去条目 | 超 5000 行归档 |
-| `butler_decisions.md` | append-only 事件流（栈，新在上） | 管家决策当下自己 Edit append（白名单例外） | 不修改过去条目 | 超 5000 行归档 |
+| `notifications.md` | append-only 事件流（栈，新在上） | /done Step 7（仅完工）/ /catchup Step 1.6（仅 commit 落地） | 不修改过去条目 | 超 5000 行归档 |
+| `butler_decisions.md` | append-only 事件流（栈，新在上） | 管家决策当下自己 Edit append（白名单例外；推荐 `stamp-append butler`） | 不修改过去条目 | 超 5000 行归档 |
+| `claude_changes.md` | append-only 历史档（**只写不读**，新在上） | /done Step 1（推荐 `changes-append central`） | 不修改过去条目 | 写入时超阈自动归档切片 |
 | `known_pitfalls.md` | 知识库 | 撞到坑事后写 | 修了挪「已不再相关」段（不删） | 不归档 |
 
 ---
@@ -235,7 +233,7 @@ CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
 
 | 命令 | 中文别名 | 用途 | 步骤数 |
 |---|---|---|---|
-| `/done` | `/收工` | 收尾会话，写日志，执行 commit | 10 步 |
+| `/done` | `/收工` | 收尾会话，写日志，执行 commit（只认显式触发；尾步回报派单人等收回） | 8 步 |
 | `/butler` | `/管家` | 进只读模式，看全局，给建议 | 1+5+建议+5 步 |
 | `/peek` | `/巡视` | **仅管家可用**。轻量看每个 worker 状态 | 4 步 + 板漂 check + butler_decisions batch commit |
 | `/dispatch <任务>` | `/派单 <任务>` | **仅管家可用**。标准化派单 | 6 步 |
@@ -292,7 +290,7 @@ CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
 
 | 坑 | 解 |
 |---|---|
-| 老对话不识别新触发短语 | 老对话加载的是老版 CLAUDE.md。手动打 `/done` 才行 |
+| 期待口语「收工/先到这」触发收尾 | 已废除语义触发（误触发/漏触发两头坑）。收尾**只认显式 `/done`** |
 | 旧对话不会 upsert session_board | 让它打一次 `/catchup`（或显式说「重读 CLAUDE.md」） |
 | 管家对话想动任何文件 | 拒绝；派 chore-runner（小修）或新开 worker（大活）。管家彻底只读 |
 | resume_here.md 全部条目灌进上下文 | 新对话先告诉 Claude 要做哪个，只取那一条作为工作上下文 |
@@ -329,7 +327,7 @@ tool result 回流进调用方（占）。**agent 省「过程」不省「结论
 
 避免错觉，列出来：
 
-- **不解决：长对话注意力漂移**——只能靠 `/done` 和触发短语兜底
+- **不解决：长对话注意力漂移**——只能靠显式 `/done` + CLAUDE.md 顶部自检护栏兜底
 - **不解决：多对话真正并行修改同一文件**——靠管家定期检查，不靠系统层文件锁
 - **不解决：工作 Claude 在管家模式偶尔主动想动手**——靠 `.claude/commands/butler.md` 顶部硬约束 + 用户警觉
 - **不解决：用户彻底不写文档**——这套系统的真相在文档里，没文档就没真相

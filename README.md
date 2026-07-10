@@ -79,12 +79,15 @@
 | `pending_tests.md` | 改了代码当场没法测的真机/iOS/Android/长跑项 | 改代码当场 | 测过即删 |
 | `session_board.md` | 当前活跃对话表 | 开头 + commit / 盘点 / 收工 upsert | 完工搬「历史活跃」 |
 | `known_pitfalls.md` | 域特定坑点库 | 撞到诡异问题事后写 | 修了挪「已不再相关」段（不删） |
+| `claude_changes.md` | 变更历史档（**只写不读**） | 完工时 append（`changes-append`） | 写入时超阈自动归档切片 |
 
-**为什么有效**：Claude 注意力会漂，对话会被压缩，唯一可信的状态是文件。所以遇到结束信号 / 切上下文 / 阻塞 / 完工，**必须物化到对应状态文件**才算"做了"。
+**为什么有效**：Claude 注意力会漂，对话会被压缩，唯一可信的状态是文件。所以任务中止 / 切上下文 / 阻塞 / 完工，**必须物化到对应状态文件**才算"做了"。
+
+> 「只写不读」是 2026-07 源项目的新口径：changes 类历史档只在完工时 append，**开局不默认读**（省固定开局成本），需要近期改动上下文时再按需 grep。配套 `changes-append` 写入时自动检查行数、超阈自动切片归档，彻底去掉"定期人工归档"这个维护动作。
 
 **自己怎么借鉴**：
-- 在你 repo 新建 `docs/ai-workflow/` 目录 + 5 个空文件 + 各自 schema header
-- `CLAUDE.md` 顶部加一段"每次会话开头按顺序读这 5 个地方"
+- 在你 repo 新建 `docs/ai-workflow/` 目录 + 6 个空文件 + 各自 schema header
+- `CLAUDE.md` 顶部加一段"每次会话开头按顺序读这几个地方"（历史档除外）
 - 强制规则：任务中止前必须 append `resume_here.md`，不准只在对话里说"先这样"
 
 ### Pattern 5: 小活不破戒（两种实现，按规模选）
@@ -189,11 +192,13 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 
 **基础 worker / session 管理**：`tspawn` / `tpush` / `revive` / `jsonl-status` / `myjsonl` / `work_log`
 
-**worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息，带前缀闸防误发） / `approve`（批权限框） / `kill-worker`（完工三件套 cleanup） / `mcp-reconnect`（重连 MCP）
+**worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息，带前缀闸防误发） / `approve`（批权限框） / `kill-worker`（完工三件套 cleanup；支持基名 fuzzy 唯一命中直杀，多候选才二次确认） / `mcp-reconnect`（重连 MCP）
+
+**append-only 状态文件写入**（2026-07 新增）：`stamp-append <file|butler> "<内容>"`（带真时间戳往决策/事件流文件顶插一条——时间戳脚本内 `date` 取，杜绝 LLM 脑补时间漂移） / `changes-append <central|项目名> "<标题>"`（变更历史档 append + 超阈自动切片归档）
 
 > `talk` / `tpush` 默认只放行 `^${SESSION_PREFIX}` 前缀的本项目对话 + 后端白名单（`.orchestra/backend-whitelist.conf`，默认空），防手滑把消息发到别人的 tmux session 污染其输入框；要发外部 session 加 `--force`。
 
-**派单 / 收尾辅助**：`dispatch-prep-scout`（派单摸排 + prompt 骨架） / `worker-closeout-scan`（收尾前置摸排） / `worker-finalize-board`（收尾 board upsert）
+**派单 / 收尾辅助**：`dispatch-prep-scout`（派单摸排 + prompt 骨架） / `worker-closeout-scan`（收尾前置摸排） / `worker-finalize-board`（收尾 board upsert + notifications；`--talk-butler` 顺手给管家发一行汇报——收工尾步回报派单人的主渠道）
 
 **管家 bash function 套件**：`butler_commit` / `board_register` / `board_move_to_history` / `board_refresh_timestamp` / `board_set_summary`（worker 自填 board 总结字段）
 
@@ -260,7 +265,7 @@ bash scripts/install.sh
 ```
 阶段 1 — 开新工作对话
 路径 A（管家帮你开门）：/butler 看现状 → /dispatch <task>
-路径 B（直接开）：tmux new -s <name> -d → claude → /rename <name> → 读 5 个状态文件
+路径 B（直接开）：tmux new -s <name> -d → claude → /rename <name> → 读开局状态文件 + 注册 board
 
 阶段 2 — 干活中
 - 任何 Edit/Write → 必须 commit + upsert session_board
@@ -271,8 +276,9 @@ bash scripts/install.sh
 阶段 3 — 中场补漏（可选）/catchup
 - 执行 commit + upsert board + append notifications + 列候选待测 / 待答
 
-阶段 4 — 收工 /done
-10 步走完含 push 完工通知给管家
+阶段 4 — 收工 /done（只认用户显式打 /done 触发，口语"先到这/收工"不触发）
+8 步走完：changes → 待测/待答/resume → commit → worker-finalize-board 推完工通知
+→ 尾步回报派单人（--talk-butler），等派单人 kill-worker 收回（不自 kill）
 ```
 
 ### 自由定制
@@ -303,6 +309,18 @@ bash scripts/install.sh
 **iTerm2**：Preferences → Profiles → Terminal → **Silence bell** 取消勾选 + **Show bell icon in tabs**
 
 **Windows Terminal**：settings.json 加 `"bellStyle": "window"` 或 `"taskbar"`
+
+---
+
+## 番外：源项目 2026-07 架构演进（叙事回流，实体未迁）
+
+源项目规模长到 8 个项目仓并行后做了一轮架构升级。模板保持"单仓起步"形态不跟进实体，但 pattern 值得知道（长大了再抄）：
+
+- **管家系统拆独立仓 + 项目仓平铺**：工作流基建（scripts/ + 状态层 + 规则）从业务 monorepo 独立成一个"编队仓"，被管项目仓平铺在它下面、各自是独立 git 仓。编队仓 clone 即运行位置，改动即 commit 即 push，随时保持真实系统最新完整态——本模板 repo 本身就是这个形态的脱敏镜像。
+- **状态层两层拆分**：编队仓根 `ai-workflow/` = 公共层（基建/运维/跨项目条目）；`ai-workflow/<仓名>/` = 项目层（该项目的 resume/pending/decisions/板/changes）。项目仓内放一个 symlink 视图指回真身，cwd 在哪都能就近读写。会话开局按"公共层 + 自己项目层"各读一份。
+- **CLAUDE.md 参考层瘦身**：规则正文 600+ 行 → ~215 行，工具全表/daemon 档位表/机制细节沉 `docs/reference/`，新会话不默认读、需要时 grep。开局上下文负担省 2/3（见 CLAUDE.md.template「参考层范式」段）。
+- **运行时参数化取代装机 sed**：编队仓工具链收敛到一个 `env.sh` 统一参数点（根路径自定位 + 每台差异写根下 `local.conf` 不入 git + 全参数 `${VAR:-默认}` 可 override），部署新机 = clone + install，零 sed 重放。本模板的 init.sh sed 替换是"装机一次性"姿势，适合单项目起步；多机/多实例形态建议演进到 runtime 参数化。
+- **git 纪律脚本化**：自写 git wrapper（见「自由定制」段 pattern 清单）+ commit 后 auto-push + 工作流元数据 piggyback（board/notifications 等 Edit-only 不单独 commit，搭下次业务 commit 自动 sweep 带走，附 trailer 记录归属）。
 
 ---
 

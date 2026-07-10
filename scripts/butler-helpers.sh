@@ -50,7 +50,7 @@ butler_commit() {
 
 # ========== 2. board_register ==========
 # 在活跃对话段顶部追加新一行 + commit。
-# 用法：board_register <session> <task> [jsonl-prefix]
+# 用法：board_register <session> <task> [jsonl-prefix]（jsonl 缺省自动 myjsonl）
 board_register() {
   local session="$1"
   local task="$2"
@@ -60,6 +60,18 @@ board_register() {
     return 1
   fi
   session=$(board_basename "$session")   # normalize 到基名（board 逻辑主键，避免后缀漂移变体行）
+  # jsonl 缺省时自动取 myjsonl —— worker 自注册的固定咒语 `$(myjsonl | cut -c1-8)` 省掉。
+  # 保守闸：仅当前 tmux session 基名 == 注册目标基名才自动取（防 butler 上下文裸调时
+  # 错拿 butler 自己的 jsonl）；myjsonl 不可用/失败保持"待补"（优雅降级，行为同旧）。
+  if [ "$jsonl" = "待补" ] && [ -n "${TMUX:-}" ] && command -v myjsonl >/dev/null 2>&1; then
+    local _cur
+    _cur=$(board_basename "$(tmux display-message -p '#{session_name}' 2>/dev/null)")
+    if [ "$_cur" = "$session" ]; then
+      local _mj
+      _mj=$(myjsonl 2>/dev/null | head -1)
+      [ -n "$_mj" ] && jsonl="${_mj:0:8}"
+    fi
+  fi
   local now hhmm row
   now=$(date '+%Y-%m-%d %H:%M')
   hhmm="${now##* }"

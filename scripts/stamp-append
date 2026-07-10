@@ -1,0 +1,98 @@
+#!/bin/bash
+# stamp-append — 带真时间戳往 append-only 决策/事件流文件顶部插一条
+#
+# 治：butler_decisions.md / 各项目管家（PB）<project>-decisions.md 留痕的三跳日常
+#   date '+%Y-%m-%d %H:%M' → Read 段头拿上下文 → Edit 段 header 下方插行
+# （源项目实测：纯 date 调用高频出现且大量紧跟对 *-decisions.md 的 Edit；工作流「⏰ 时间戳
+#   必须 date 取」硬规则使 date 一跳省不掉 → 收进脚本内自动取，杜绝脑补漂移）
+#
+# 用法：
+#   stamp-append <file|butler> "<一句话内容>" [--status ⏳|✅|❌] [--type <emoji>] [--raw] [--dry-run]
+#
+#   <file|butler>   目标文件路径；字面量 `butler` = ${PROJECT_ROOT}/docs/ai-workflow/butler_decisions.md
+#   默认拼装：      - <ts> | <status:-⏳> | <type:-📝> | <内容>   （butler/PB decisions 单条格式）
+#   --raw           内容不走四段拼装，只加时间戳：- <ts> | <内容>
+#   --dry-run       只打印将插入的行与位置，不写文件
+#
+# 行为：
+#   - 时间戳一律 date '+%Y-%m-%d %H:%M' 取（禁脑补）
+#   - 定位段头：只认 `^## 通知流` / `^## 决策流`（含「通知流（最新在上）」变体）；
+#     找不到 → 报错退出（不瞎猜第一个 ## 段——butler_decisions 首段是「## 规则」）
+#   - 插入位置：段 header 后第一个 `- ` 条目之前（最新在上；header 后空行保留）
+#   - 防重：该段内已存在同内容（时间戳后的部分完全一致）→ 跳过并提示（误重跑防护）
+#   - 本工具只写文件不 commit：commit 由调用方按各自惯例落地（管家可用 butler_commit，
+#     worker 随下次 ${GIT_WRAPPER} commit 带上；「必须立即显式 commit」类护栏由调用方自己遵守）
+#
+# 输出：✅ stamp-append: <file> ← "- <ts> | ..." / ℹ️ 跳过（同内容已存在）/ ❌ <错误>
+
+set -uo pipefail
+
+FILE=""; CONTENT=""; STATUS="⏳"; TYPE="📝"; RAW=0; DRY=0
+POS=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --status) STATUS="${2:?--status 后跟 ⏳|✅|❌}"; shift 2 ;;
+    --type)   TYPE="${2:?--type 后跟 emoji 动作类型}"; shift 2 ;;
+    --raw)    RAW=1; shift ;;
+    --dry-run) DRY=1; shift ;;
+    -*) echo "❌ 未知 flag: $1" >&2; exit 1 ;;
+    *)
+      if (( POS == 0 )); then FILE="$1"; POS=1
+      elif (( POS == 1 )); then CONTENT="$1"; POS=2
+      else echo "❌ 多余位置参数: $1（内容含空格记得整体加引号）" >&2; exit 1
+      fi
+      shift ;;
+  esac
+done
+
+[[ -z "$FILE" || -z "$CONTENT" ]] && {
+  echo "❌ 用法: stamp-append <file|butler> \"<内容>\" [--status ⏳|✅|❌] [--type <emoji>] [--raw] [--dry-run]" >&2
+  exit 1
+}
+[[ "$FILE" == "butler" ]] && FILE="${PROJECT_ROOT}/docs/ai-workflow/butler_decisions.md"
+[[ -f "$FILE" ]] || { echo "❌ 文件不存在: $FILE" >&2; exit 1; }
+
+# 段头定位（只认通知流/决策流；行号给 awk 用）
+HEADER_LN=$(grep -nE '^## (通知流|决策流)' "$FILE" | head -1 | cut -d: -f1)
+[[ -z "$HEADER_LN" ]] && {
+  echo "❌ $FILE 没找到「## 通知流」/「## 决策流」段头（本工具只服务 append-only 事件流文件）" >&2
+  exit 1
+}
+
+# 内容单行化（事件流单条格式是单行；多行内容压平）
+CONTENT=$(printf '%s' "$CONTENT" | tr '\n' ' ' | sed 's/^ *//;s/ *$//')
+
+NOW=$(date '+%Y-%m-%d %H:%M')
+if (( RAW == 1 )); then
+  BODY="$CONTENT"
+else
+  BODY="$STATUS | $TYPE | $CONTENT"
+fi
+LINE="- $NOW | $BODY"
+
+# 防重：段内（header 行之后）已有同 BODY（忽略时间戳）→ 跳过
+# 注：不能 tail | grep -q —— pipefail 下 grep -q 命中即退，tail 吃 SIGPIPE 使管道非零，
+# 防重条件恒假（源项目首版实测踩坑）。先变量承接再 herestring grep。
+_seg=$(tail -n +"$HEADER_LN" "$FILE")
+if grep -qF "| $BODY" <<< "$_seg" 2>/dev/null; then
+  echo "ℹ️  跳过：段内已存在同内容条目（误重跑防护）—— $BODY"
+  exit 0
+fi
+
+if (( DRY == 1 )); then
+  echo "DRY stamp-append → $FILE（段头 L$HEADER_LN 后首条目前插入）:"
+  echo "  $LINE"
+  exit 0
+fi
+
+tmp=$(mktemp)
+awk -v line="$LINE" -v hln="$HEADER_LN" '
+  NR == hln { print; in_section = 1; next }
+  in_section && !inserted && /^- / { print line; inserted = 1; in_section = 0; print; next }
+  in_section && !inserted && /^## / { print line ""; inserted = 1; in_section = 0; print; next }
+  { print }
+  END { if (in_section && !inserted) print line }   # 段内无任何条目（新文件）→ 末尾追加
+' "$FILE" > "$tmp" && mv "$tmp" "$FILE"
+
+echo "✅ stamp-append: $FILE"
+echo "   $LINE"

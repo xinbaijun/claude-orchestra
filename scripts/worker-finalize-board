@@ -1,5 +1,5 @@
 #!/bin/bash
-# worker-finalize-board — /收工 Step 7.5+7.6 + /盘点 Step 1.5+1.6 一行替代
+# worker-finalize-board — /done Step 7 + /catchup Step 1.5+1.6 一行替代
 #
 # 替代 worker cc 手动跑两步：
 #   1) Edit session_board.md 找本行 → 改 4 列（task / time / status / remark）
@@ -8,8 +8,12 @@
 # 用法：
 #   worker-finalize-board <session> --task "<desc>" [--status 🟢|🟡|🔴|⚫|⚪]
 #                                   [--commit <hash>] [--summary "<一句话>"]
-#                                   [--jsonl <prefix>] [--notify]
+#                                   [--jsonl <prefix>] [--notify] [--talk-butler]
 #                                   [--no-board] [--dry-run]
+#
+#   --talk-butler   复用 --summary/--commit/--status/--jsonl 自动拼标准汇报行
+#                   talk 给管家（--status ⚪ 带 🏁 前缀；jsonl 缺省试 myjsonl；失败不阻塞），
+#                   替代 finalize 完手拼一跳 talk 的重复文案。
 #
 # 典型场景：
 #   /盘点 Step 1.5（中场进度）：
@@ -51,6 +55,7 @@ COMMIT=""
 SUMMARY=""
 JSONL=""
 NOTIFY=0
+TALK_BUTLER=0
 NO_BOARD=0
 DRY_RUN=0
 
@@ -70,6 +75,7 @@ while [[ $# -gt 0 ]]; do
     --summary) _need_val "$1" "${2:-}"; SUMMARY="$2"; shift 2 ;;
     --jsonl) _need_val "$1" "${2:-}"; JSONL="$2"; shift 2 ;;
     --notify) NOTIFY=1; shift ;;
+    --talk-butler) TALK_BUTLER=1; shift ;;
     --no-board) NO_BOARD=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --help|-h)
@@ -217,6 +223,33 @@ if (( NOTIFY == 1 )); then
 
     echo "✅ notifications: prepended"
     echo "   $notif_line"
+  fi
+fi
+
+# ────────── talk butler 汇报 ──────────
+# 治：finalize 完 worker 还要手拼一跳 `talk ${BUTLER_SESSION} "🏁 <session>收工(<commit>): <summary>..."`
+# —— 文案与 --summary/--commit 高度重复且两处手拼会漂。--talk-butler 复用已有字段自动拼。
+# best-effort：talk 失败不阻塞（同 --notify 姿势）。
+if (( TALK_BUTLER == 1 )); then
+  if [[ -z "$SUMMARY" ]]; then
+    echo "⚠️  --talk-butler 需要 --summary（汇报没内容），跳过" >&2
+  else
+    _tb_jsonl="$JSONL"
+    [[ -z "$_tb_jsonl" ]] && command -v myjsonl >/dev/null 2>&1 && \
+      _tb_jsonl="$(myjsonl 2>/dev/null | head -1 | cut -c1-8)"
+    if [[ "$STATUS" == "⚪" ]]; then
+      _tb_msg="🏁 $SESSION 收工${COMMIT:+($COMMIT)}: $SUMMARY${_tb_jsonl:+; jsonl=$_tb_jsonl}"
+    else
+      _tb_msg="📋 $SESSION ${STATUS:-🟢}${COMMIT:+($COMMIT)}: $SUMMARY${_tb_jsonl:+; jsonl=$_tb_jsonl}"
+    fi
+    _tb_msg="${_tb_msg:0:290}"   # talk 单条 >300 字会提示改 tpush，预留余量截断
+    if (( DRY_RUN == 1 )); then
+      echo "DRY talk ${BUTLER_SESSION}: $_tb_msg"
+    elif command -v talk >/dev/null 2>&1 && talk ${BUTLER_SESSION} "$_tb_msg" >/dev/null 2>&1; then
+      echo "✅ talk ${BUTLER_SESSION}: $_tb_msg"
+    else
+      echo "⚠️  talk ${BUTLER_SESSION} 失败（不致命，手动补：talk ${BUTLER_SESSION} \"$_tb_msg\"）" >&2
+    fi
   fi
 fi
 
