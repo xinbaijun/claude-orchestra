@@ -11,12 +11,16 @@
 # 由 `sentinel start` 通过 nohup 起，不要直接手动跑。
 # 关键安全：不能用 exec daemon 模式（exec 替换 keeper 进程 = 失去 wrapper 效果）
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 
 STOP_FLAG=/var/run/sentinel.stop
 LOG=/tmp/sentinel-daemon.log
 KEEPER_PID=/var/run/sentinel-keeper.pid
-DAEMON=${PROJECT_ROOT}/scripts/sentinel-daemon
+DAEMON=${ORCH_ROOT}/scripts/sentinel-daemon
 # respawn 间隔 15s：防 fail-fast 自愈（daemon exit 99）后立刻 respawn 又遇 sshfs unhealthy 立刻自杀的 fork bomb
 # daemon 自杀典型 case = sshfs FUSE stale，需要时间让 sshfs reconnect 或用户手动 remount；15s 足够
 RESPAWN_DELAY=15

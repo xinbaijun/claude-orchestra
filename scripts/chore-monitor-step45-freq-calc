@@ -13,13 +13,16 @@
 #
 # 向后兼容：保留 CLI 签名 + 输出 "RETIRED"，monitor SOP Step 4.5 即使仍调也无副作用。
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 echo "RETIRED"   # freq 自适应已移交 daemon retier_worker，本路径不再 set-freq
 exit 0
 
 # ── 以下旧逻辑保留作历史参考，已不执行（上方 exit 0 提前返回）────────────────
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
+mkdir -p "$ORCH_VAR/chore-monitor" 2>/dev/null
 if [[ $# -lt 2 ]]; then
   echo "SKIP_NOENTRY"
   exit 0
@@ -60,7 +63,7 @@ if [[ "$new_freq" == "$current_freq" ]]; then
 fi
 
 # Hysteresis check (5 min)
-HYS_FILE=$XHM_VAR/chore-monitor/setfreq.json
+HYS_FILE=$ORCH_VAR/chore-monitor/setfreq.json
 NOW_EPOCH=$(date +%s)
 if [[ -f "$HYS_FILE" ]]; then
   last_ts=$(jq -r --arg s "$SESS" '.[$s] // 0' "$HYS_FILE" 2>/dev/null)
@@ -78,7 +81,7 @@ sentinel set-freq "${SESS}:0" "$new_freq" >/dev/null 2>&1
 if [[ ! -f "$HYS_FILE" ]]; then
   echo '{}' > "$HYS_FILE"
 fi
-tmp=$(mktemp $XHM_VAR/chore-monitor/setfreq-XXXXXX.json)
+tmp=$(mktemp $ORCH_VAR/chore-monitor/setfreq-XXXXXX.json)
 jq --arg s "$SESS" --argjson ts "$NOW_EPOCH" '.[$s] = $ts' "$HYS_FILE" > "$tmp" 2>/dev/null && mv "$tmp" "$HYS_FILE"
 
 echo "SET_FREQ $new_freq"

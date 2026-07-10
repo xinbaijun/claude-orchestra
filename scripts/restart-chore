@@ -1,20 +1,20 @@
 #!/bin/bash
 # restart-chore — service worker (chore-runner / chore-monitor) in-place 重启
 #
-# 固化 service worker 重启流程（hot context 太大 / 卡 ${CLI_CMD} parser quirk /
+# 固化 service worker 重启流程（hot context 太大 / 卡 CLI parser quirk /
 # prompt 模板改了想重 load 时一行命令搞定，替代手敲 11 步 tmux 序列）。
 #
 # 用法：
 #   restart-chore                         默认重启 chore-runner + chore-monitor 两个
 #   restart-chore chore-runner            单个重启
 #   restart-chore chore-monitor           单个重启
-#   restart-chore --reload                只 tpush reload prompt 不 kill ${CLI_CMD}（轻量更新规则）
+#   restart-chore --reload                只 tpush reload prompt 不 kill CLI（轻量更新规则）
 #   restart-chore --reload chore-monitor  单个 reload
 #   restart-chore -h | --help             usage
 #
 # ⚠️ chore-runner 不能自己跑 `restart-chore chore-runner` / `restart-chore`（无参数）
 #    脚本顶部安全检查：跑前 tmux display-message 看是不是在 chore-runner session，
-#    是 → exit 1 拒绝执行（自杀防御）。--reload 模式安全（不 kill ${CLI_CMD}）。
+#    是 → exit 1 拒绝执行（自杀防御）。--reload 模式安全（不 kill CLI）。
 #
 # 模型差异（vs xhm 老版）：
 #   - 模板默认「一任务一 session」 → chore-runner / chore-monitor 各占独立 tmux session
@@ -23,15 +23,18 @@
 # Exit codes:
 #   0  完成
 #   1  自杀防御 / sentinel daemon 不在 / 参数错误
-#   2  ${CLI_CMD} 启动超时（30s 未见 ❯）
+#   2  CLI 启动超时（30s 未见 ❯）
 #   3  tpush reload 失败
 
 set -uo pipefail
 
-# ── prompt 模板路径（spawn / reload 共用）──
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
+# ── prompt 模板路径（spawn / reload 共用；模板属基建态住 $ORCH_ROOT）──
 declare -A PROMPT_PATH=(
-  [chore-runner]=${PROJECT_ROOT}/scripts/.prompts-templates/chore-runner.md
-  [chore-monitor]=${PROJECT_ROOT}/scripts/.prompts-templates/chore-monitor.md
+  [chore-runner]="${ORCH_ROOT}/scripts/.prompts-templates/chore-runner.md"
+  [chore-monitor]="${ORCH_ROOT}/scripts/.prompts-templates/chore-monitor.md"
 )
 
 usage() {
@@ -40,24 +43,24 @@ usage() {
   restart-chore                         默认重启 chore-runner + chore-monitor 两个（完整 in-place 重启）
   restart-chore chore-runner            单个完整重启
   restart-chore chore-monitor           单个完整重启
-  restart-chore --reload                只 tpush reload prompt 不 kill ${CLI_CMD}（轻量更新规则）
+  restart-chore --reload                只 tpush reload prompt 不 kill ${ORCH_CLI_CMD}（轻量更新规则）
   restart-chore --reload chore-monitor  单个 reload
   restart-chore -h | --help             本帮助
 
 完整重启流程 11 步：
   1. sentinel unregister  防 race
-  2. tmux kill-session    杀老 ${CLI_CMD} + session
-  3. tmux new-session     起新 session（-c \${PROJECT_ROOT} -d）
-  4. send "${CLI_CMD}"    起 ${CLI_CMD}
+  2. tmux kill-session    杀老 ${ORCH_CLI_CMD} + session
+  3. tmux new-session     起新 session（-c \$ORCH_WORKSPACE -d）
+  4. send "${ORCH_CLI_CMD}"    起 ${ORCH_CLI_CMD}
   5. poll ❯ prompt        最多 30s
   6. send "/rename <n>"   命名
   7. load-buffer prompt   读模板
-  8. paste-buffer         粘到 ${CLI_CMD}
+  8. paste-buffer         粘到 ${ORCH_CLI_CMD}
   9. send Enter           提交
  10. sentinel register    self-autobatch 5 30
  11. verify + RSS/etime 报告
 
---reload 流程（不 kill ${CLI_CMD}）：
+--reload 流程（不 kill ${ORCH_CLI_CMD}）：
   1. write /tmp/restart-chore-reload-<n>.md 一行内容
   2. tpush <n> /tmp/restart-chore-reload-<n>.md --force
   3. print 完工
@@ -85,7 +88,7 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
   TARGETS=(chore-runner chore-monitor)
 fi
 
-# ── 安全检查 1: 自杀防御（spawn 模式 only；--reload 不 kill ${CLI_CMD} 安全）──
+# ── 安全检查 1: 自杀防御（spawn 模式 only；--reload 不 kill CLI 安全）──
 # 用 $TMUX_PANE 拿"本 bash 实际所在 pane"而不是 client active session（后者可能被用户切走）
 if (( RELOAD == 0 )); then
   if [[ -n "${TMUX_PANE:-}" ]]; then
@@ -100,8 +103,8 @@ if (( RELOAD == 0 )); then
    第 2 步 tmux kill-session 会杀掉自己。
 
    正确姿势（任选其一）：
-   1. 切到 ${BUTLER_SESSION} (管家) / 其它 session 跑：restart-chore $t
-   2. 在 chore-runner 里跑 --reload 模式（不 kill ${CLI_CMD} 安全）：
+   1. 切到 ${ORCH_BUTLER_SESSION} (管家) / 其它 session 跑：restart-chore $t
+   2. 在 chore-runner 里跑 --reload 模式（不 kill ${ORCH_CLI_CMD} 安全）：
       restart-chore --reload $t
 EOF
       exit 1
@@ -144,13 +147,13 @@ spawn_chore() {
   fi
 
   # Step 3: tmux new-session（独立 session，一任务一 session 模型）
-  tmux new-session -d -s "$name" -c "${PROJECT_ROOT}"
+  tmux new-session -d -s "$name" -c "${ORCH_WORKSPACE}"
 
-  # Step 4: send "${CLI_CMD}"
-  tmux send-keys -t "$name:0" "${CLI_CMD}" Enter
+  # Step 4: send CLI 命令
+  tmux send-keys -t "$name:0" "${ORCH_CLI_CMD}" Enter
 
   # Step 5: poll ❯ prompt
-  echo "  ⏳ 等 ${CLI_CMD} 起来（30s timeout）..."
+  echo "  ⏳ 等 ${ORCH_CLI_CMD} 起来（30s timeout）..."
   local ready=0
   for i in $(seq 1 30); do
     if tmux capture-pane -t "$name:0" -p -S -5 2>/dev/null | grep -q '❯'; then
@@ -160,7 +163,7 @@ spawn_chore() {
     sleep 1
   done
   if [[ $ready -eq 0 ]]; then
-    echo "❌ ${CLI_CMD} 启动超时（30s 未见 ❯）：$name" >&2
+    echo "❌ ${ORCH_CLI_CMD} 启动超时（30s 未见 ❯）：$name" >&2
     return 2
   fi
 
@@ -196,12 +199,12 @@ spawn_chore() {
     local rss_mb=$((rss/1024))
     echo "✅ $name restarted (pid=$pid rss=${rss_mb}MB etime=$etime)"
   else
-    echo "✅ $name restarted (pid 未抓到，可能 ${CLI_CMD} 还在 boot)"
+    echo "✅ $name restarted (pid 未抓到，可能 ${ORCH_CLI_CMD} 还在 boot)"
   fi
   echo ""
 }
 
-# ── helper: reload_chore <name> —— tpush 重读 prompt（不 kill ${CLI_CMD}）──
+# ── helper: reload_chore <name> —— tpush 重读 prompt（不 kill CLI）──
 reload_chore() {
   local name="$1"
   local prompt="${PROMPT_PATH[$name]:-}"
@@ -217,7 +220,7 @@ reload_chore() {
 EOF
 
   if tpush "$name" "$reload_file" --force; then
-    echo "✅ $name reload pushed (${CLI_CMD} 收到后会重读 prompt 模板)"
+    echo "✅ $name reload pushed (${ORCH_CLI_CMD} 收到后会重读 prompt 模板)"
   else
     echo "❌ tpush $name 失败（看上面错误）" >&2
     return 3

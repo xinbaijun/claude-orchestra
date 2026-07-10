@@ -8,7 +8,7 @@
 #
 # 内部：
 #   1. trust = sentinel trust-level <session>（无 entry → L2）
-#   2. verdict = chore-monitor-classify-cmd "<cmd>"（safe/med-danger/high-danger/uncertain）
+#   2. verdict = classify-cmd "<cmd>"（safe/med-danger/high-danger/uncertain）
 #   3. 查路由表 → action
 #
 # 输出：stdout 一行 TAB 分隔
@@ -52,7 +52,7 @@ TRUST=$(sentinel trust-level "$SESSION" 2>/dev/null || echo "L2")
 [[ -z "$TRUST" ]] && TRUST="L2"
 
 # Stage 2: classify
-VERDICT_LINE=$(chore-monitor-classify-cmd "$CMD" 2>/dev/null || echo "uncertain\tclassify-failed\tclassify-cmd 调用失败")
+VERDICT_LINE=$(classify-cmd "$CMD" 2>/dev/null || echo "uncertain\tclassify-failed\tclassify-cmd 调用失败")
 VERDICT=$(echo "$VERDICT_LINE" | cut -f1)
 RULE=$(echo "$VERDICT_LINE" | cut -f2)
 REASON=$(echo "$VERDICT_LINE" | cut -f3)

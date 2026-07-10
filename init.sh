@@ -1,12 +1,22 @@
 #!/bin/bash
-# init.sh — claude-workflow-template 一次性配置
+# init.sh — claude-orchestra 一次性配置（runtime 参数化版，2026-07）
 #
-# 交互式问 5-7 项 → sed 替换模板 placeholder → 装 launcher → 生成最小 settings.local.json
+# 干四件事：
+#   1. 交互问参数 → 生成仓根 orchestra.local.conf（scripts/ 运行时经 scripts/orchestra-env.sh 读取，
+#      不再 sed scripts/ —— 脚本文本永远不改，升级 = git pull 即可）
+#   2. sed 实例化「文档层」（CLAUDE.md.template / .claude/commands/*.md / docs/**/*.md /
+#      README.md / scripts/.prompts-templates/*.md / .orchestra/*.conf 注释）——这些是给
+#      Claude / 人读的文本，占位符替换成具体值可读性最好
+#   3. 装 launcher（scripts/install.sh）
+#   4. 生成最小 .claude/settings.local.json
 #
 # 用法：
 #   bash init.sh
 #
-# 可重入：替换后 placeholder 没了，重跑会无脑覆盖（如果你想换配置，重新填即可）。
+# 可重入：
+#   - 参数层：重跑会把已有 orchestra.local.conf 的值当默认答案重新问一遍，写前备份 .bak
+#   - 文档层：sed 首跑替换后占位符消失，重跑自然 no-op
+#   - 改参数不必重跑本脚本：直接编辑仓根 orchestra.local.conf 即可（scripts/ 运行时生效）
 # 不会动 .git。
 
 set -euo pipefail
@@ -14,8 +24,14 @@ set -euo pipefail
 # ANSI
 B='\033[1m' GREEN='\033[32m' YELLOW='\033[33m' BLUE='\033[34m' R='\033[0m'
 
-echo -e "${B}${BLUE}=== Claude Workflow Template — init ===${R}"
+echo -e "${B}${BLUE}=== claude-orchestra — init ===${R}"
 echo ""
+
+# 自定位仓根 + 读入参数现值（orchestra-env.sh 会吃已有 orchestra.local.conf，
+# 所以重跑 init 时旧配置自动成为各问题的默认答案 —— 可重入的关键）
+INIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "$INIT_DIR/scripts/orchestra-env.sh"
 
 # 1. 交互式收集配置
 ask() {
@@ -24,45 +40,67 @@ ask() {
   echo "${val:-$default}"
 }
 
-PROJECT_NAME=$(ask PROJECT_NAME "项目名（kebab-case）" "my-project")
-PROJECT_ROOT=$(ask PROJECT_ROOT "项目根绝对路径" "$(pwd)")
-BUTLER_SESSION=$(ask BUTLER_SESSION "管家 tmux session 名" "manager")
-CLI_CMD=$(ask CLI_CMD "Claude Code CLI 命令名" "claude")
-GIT_WRAPPER=$(ask GIT_WRAPPER "git 命令名（可填 wrapper）" "git")
+PROJECT_NAME=$(ask PROJECT_NAME "项目名（kebab-case）" "$ORCH_PROJECT_NAME")
 
-# git author —— 静默从 git config 派生（不额外加 init 交互）。给「自由定制」段那种
-# 自写 git wrapper（强制 commit author）的 pattern 备用：模板自身不回流凭据缠绕的 wrapper，
-# 但留好 ${GIT_AUTHOR_NAME}/${GIT_AUTHOR_EMAIL} 占位符，你自写 wrapper 时直接引用即可。
+# 工作区根（原 PROJECT_ROOT，语义 = 被管项目工作区：docs/ai-workflow 状态层 / .prompts /
+# worker cwd 在哪）。单仓形态 = 本仓根（默认，零配置）；把工具链装成独立「编队仓」管
+# 别的项目仓时才填别的路径（两根分离，见 scripts/orchestra-env.sh 头注释）。
+WORKSPACE=$(ask ORCH_WORKSPACE "工作区根绝对路径（单仓形态 = 本仓根）" "$ORCH_WORKSPACE")
+WORKSPACE="${WORKSPACE%/}"
+
+BUTLER_SESSION=$(ask BUTLER_SESSION "管家 tmux session 名" "$ORCH_BUTLER_SESSION")
+CLI_CMD=$(ask CLI_CMD "Claude Code CLI 命令名" "$ORCH_CLI_CMD")
+GIT_WRAPPER=$(ask GIT_WRAPPER "git 命令名（可填 wrapper）" "$ORCH_GIT_WRAPPER")
+
+# git author —— 静默从 git config 派生（不额外加 init 交互）。仅文档层 sed 用：给
+# 「自由定制」段那种自写 git wrapper（强制 commit author）的 pattern 备用，模板自身
+# 不回流凭据缠绕的 wrapper，文档里 ${GIT_AUTHOR_NAME}/${GIT_AUTHOR_EMAIL} 占位符
+# 替换成你的 git config 值，自写 wrapper 时直接照抄。
 GIT_AUTHOR_NAME=$(git config user.name 2>/dev/null || echo "Your Name")
 GIT_AUTHOR_EMAIL=$(git config user.email 2>/dev/null || echo "you@example.com")
 
 # 共享 tmux server 卫生：所有本项目 session 加统一前缀，peek / sentinel 按 ^<prefix> 过滤
 # 只管自己的 session（root 账户上可能跑着别人的 tmux）。默认 <project>-。
-SESSION_PREFIX=$(ask SESSION_PREFIX "本项目 session 名前缀（peek/sentinel 按此过滤）" "${PROJECT_NAME}-")
+# 重跑时：conf 里是定制值就沿用，否则跟随本次输入的 PROJECT_NAME 重新派生。
+if [[ "$ORCH_SESSION_PREFIX" != "${ORCH_PROJECT_NAME}-" ]]; then
+  _prefix_default="$ORCH_SESSION_PREFIX"
+else
+  _prefix_default="${PROJECT_NAME}-"
+fi
+SESSION_PREFIX=$(ask SESSION_PREFIX "本项目 session 名前缀（peek/sentinel 按此过滤）" "$_prefix_default")
 
 # 服务容器 session：butler + chore-runner + chore-monitor 作为它的 window 常驻。
 # 单 session 部署可填成跟管家 session 同名。默认 <prefix>services。
-SERVICE_SESSION=$(ask SERVICE_SESSION "服务容器 tmux session 名（含 service worker windows）" "${SESSION_PREFIX}services")
+if [[ "$ORCH_SERVICE_SESSION" != "${ORCH_SESSION_PREFIX}services" ]]; then
+  _service_default="$ORCH_SERVICE_SESSION"
+else
+  _service_default="${SESSION_PREFIX}services"
+fi
+SERVICE_SESSION=$(ask SERVICE_SESSION "服务容器 tmux session 名（含 service worker windows）" "$_service_default")
 
 # 项目子目录前缀（git root 下若代码在子目录，如 Flutter app 在 app/）。
-# 扁平 repo 留空即可（worker-closeout-scan / dispatch-prep-scout 用它剥路径前缀）。
-PROJECT_SUBDIR=$(ask PROJECT_SUBDIR "代码子目录前缀（扁平 repo 留空）" "")
+# 扁平 repo 留空即可（work_log 等按可选 env ORCH_PROJECT_SUBDIR 消费）。
+PROJECT_SUBDIR=$(ask PROJECT_SUBDIR "代码子目录前缀（扁平 repo 留空）" "${ORCH_PROJECT_SUBDIR:-}")
 
-# JSONL_DIR 自动探测（Claude Code 约定：~/.claude/projects/-<dir-with-slashes-as-dashes>）
-JSONL_DIR_GUESS="$HOME/.claude/projects/-$(echo "$PROJECT_ROOT" | sed 's|^/||; s|/|-|g')"
-JSONL_DIR=$(ask JSONL_DIR "cc jsonl 目录（默认探测值）" "$JSONL_DIR_GUESS")
+# JSONL_DIR：runtime 已由 orchestra-env.sh 从 ORCH_WORKSPACE 派生（cc 键编码规则：
+# cwd 非字母数字字符全部替换为 -），init 不再问、不再往 conf 写；下面这个值只喂给
+# 文档层 sed（文档里引用 ${JSONL_DIR} 的示例命令要可直接复制粘贴）。
+# 特殊布局要覆盖的话，手工在 orchestra.local.conf 写 ORCH_JSONL_DIR=... 即可。
+JSONL_DIR="$HOME/.claude/projects/${WORKSPACE//[^a-zA-Z0-9]/-}"
 
 # xhmapi opt-in（仅做 REST API 项目时才用）
 echo ""
-read -p "$(echo -e "${B}是否启用 xhmapi REST API curl wrapper？${R} [${YELLOW}n${R}]: ")" enable_xhmapi
-enable_xhmapi="${enable_xhmapi:-n}"
+if [[ -n "$ORCH_API_HOST" ]]; then _xhmapi_default="y"; else _xhmapi_default="n"; fi
+read -p "$(echo -e "${B}是否启用 xhmapi REST API curl wrapper？${R} [${YELLOW}$_xhmapi_default${R}]: ")" enable_xhmapi
+enable_xhmapi="${enable_xhmapi:-$_xhmapi_default}"
 if [[ "$enable_xhmapi" =~ ^[Yy]$ ]]; then
   INSTALL_XHMAPI=1
-  API_HOST=$(ask API_HOST "API host（如 https://api.example.com）" "https://api.example.com")
-  API_PREFIX=$(ask API_PREFIX "API 版本前缀（示例 path 用，如 /v3）" "/v3")
-  TEST_ACCOUNT=$(ask TEST_ACCOUNT "默认测试账号短名（token 文件 scripts/.tokens/<acct>.txt）" "test_user")
+  API_HOST=$(ask API_HOST "API host（如 https://api.example.com）" "${ORCH_API_HOST:-https://api.example.com}")
+  API_PREFIX=$(ask API_PREFIX "API 版本前缀（示例 path 用，如 /v3）" "$ORCH_API_PREFIX")
+  TEST_ACCOUNT=$(ask TEST_ACCOUNT "默认测试账号短名（token 文件 scripts/.tokens/<acct>.txt）" "${ORCH_TEST_ACCOUNT:-test_user}")
 else
   INSTALL_XHMAPI=0
+  # 不启用时这三个值只喂文档层 sed（示例可读），不写 conf
   API_HOST="https://api.example.com"
   API_PREFIX="/v3"
   TEST_ACCOUNT="test_user"
@@ -72,7 +110,7 @@ echo ""
 echo -e "${B}${GREEN}配置确认：${R}"
 cat <<EOF
   PROJECT_NAME     = $PROJECT_NAME
-  PROJECT_ROOT     = $PROJECT_ROOT
+  ORCH_WORKSPACE   = $WORKSPACE$([ "$WORKSPACE" = "$INIT_DIR" ] && echo "  (= 仓根，单仓形态)")
   BUTLER_SESSION   = $BUTLER_SESSION
   SESSION_PREFIX   = $SESSION_PREFIX
   SERVICE_SESSION  = $SERVICE_SESSION
@@ -81,7 +119,7 @@ cat <<EOF
   GIT_WRAPPER      = $GIT_WRAPPER
   GIT_AUTHOR_NAME  = $GIT_AUTHOR_NAME
   GIT_AUTHOR_EMAIL = $GIT_AUTHOR_EMAIL
-  JSONL_DIR        = $JSONL_DIR
+  JSONL_DIR        = $JSONL_DIR  (runtime 由 orchestra-env.sh 派生，仅文档示例用)
   INSTALL_XHMAPI   = $INSTALL_XHMAPI
   API_HOST         = $API_HOST
   API_PREFIX       = $API_PREFIX
@@ -90,32 +128,79 @@ EOF
 read -p "继续？[Y/n]: " confirm
 [[ "${confirm:-Y}" =~ ^[Yy]$ ]] || { echo "已取消"; exit 0; }
 
-# 2. sed 替换 placeholder（限定 *.md / scripts/*；不动 .git）
+# 2. 生成 orchestra.local.conf（scripts/ 的唯一参数来源；只写与默认值不同的行）
 echo ""
-echo -e "${B}${BLUE}[1/3] 替换模板 placeholder...${R}"
+echo -e "${B}${BLUE}[1/4] 生成 orchestra.local.conf...${R}"
 
-# 收集所有要处理的文件（避开 .git / node_modules / venv / 已生成 settings.local）
-# scripts/ 下全部脚本 + data/*.json + .prompts-templates/*.md 一网打尽（含未来新增的，
-# 不必再逐个 -name 列），外加 docs/ 和 .claude/commands/ 的 *.md / *.template / settings.json。
+CONF="$INIT_DIR/orchestra.local.conf"
+if [[ -f "$CONF" ]]; then
+  cp "$CONF" "$CONF.bak"
+  echo -e "  ${YELLOW}✓ 已有 $CONF → 备份为 orchestra.local.conf.bak${R}"
+fi
+
+conf_lines=""
+add_conf() { conf_lines+="$1"$'\n'; }
+
+if [[ "$PROJECT_NAME" != "my-project" ]];            then add_conf "ORCH_PROJECT_NAME=\"$PROJECT_NAME\""; fi
+if [[ "$WORKSPACE" != "$INIT_DIR" ]];                then add_conf "ORCH_WORKSPACE=\"$WORKSPACE\""; fi
+if [[ "$BUTLER_SESSION" != "manager" ]];             then add_conf "ORCH_BUTLER_SESSION=\"$BUTLER_SESSION\""; fi
+if [[ "$SESSION_PREFIX" != "${PROJECT_NAME}-" ]];    then add_conf "ORCH_SESSION_PREFIX=\"$SESSION_PREFIX\""; fi
+if [[ "$SERVICE_SESSION" != "${SESSION_PREFIX}services" ]]; then add_conf "ORCH_SERVICE_SESSION=\"$SERVICE_SESSION\""; fi
+if [[ "$CLI_CMD" != "claude" ]];                     then add_conf "ORCH_CLI_CMD=\"$CLI_CMD\""; fi
+if [[ "$GIT_WRAPPER" != "git" ]];                    then add_conf "ORCH_GIT_WRAPPER=\"$GIT_WRAPPER\""; fi
+if [[ -n "$PROJECT_SUBDIR" ]];                       then add_conf "ORCH_PROJECT_SUBDIR=\"$PROJECT_SUBDIR\""; fi
+if [[ "$INSTALL_XHMAPI" = "1" ]]; then
+  add_conf "ORCH_API_HOST=\"$API_HOST\""
+  if [[ "$API_PREFIX" != "/v3" ]]; then add_conf "ORCH_API_PREFIX=\"$API_PREFIX\""; fi
+  add_conf "ORCH_TEST_ACCOUNT=\"$TEST_ACCOUNT\""
+fi
+
+{
+  echo "# orchestra.local.conf — 本机部署参数 override（init.sh 生成，可手工编辑）"
+  echo "#"
+  echo "# 本文件不入 git：每台机器 / 每个实例的差异只写这里，脚本文本永远不改，"
+  echo "# 升级 = git pull 即可。改完立即生效（scripts/ 每次运行经 orchestra-env.sh 读取），"
+  echo "# 不用重跑 init.sh。"
+  echo "#"
+  echo "# 只写与默认值不同的参数；全参数清单与说明见 orchestra.local.conf.example"
+  echo "# 与 scripts/orchestra-env.sh 头注释。"
+  echo "# 生成时间：$(date '+%Y-%m-%d %H:%M')"
+  echo ""
+  if [[ -n "$conf_lines" ]]; then
+    printf '%s' "$conf_lines"
+  else
+    echo "# （本次回答全部等于默认值 —— 单仓形态零配置，无需任何 override）"
+  fi
+} > "$CONF"
+echo "  ✅ 已写 $CONF（$(grep -c '^ORCH_' "$CONF" || true) 个 override）"
+
+# 3. sed 实例化文档层（只动给人 / Claude 读的文本；scripts/ 已迁 runtime 取参，不再 sed）
+echo ""
+echo -e "${B}${BLUE}[2/4] 替换文档层 placeholder...${R}"
+
+# 收集范围：*.md（docs / .claude/commands / README）+ CLAUDE.md.template +
+# .orchestra/*.conf（注释里的示例）+ settings.json + scripts/.prompts-templates/*.md
+# （prompt 模板是喂给 cc 的文本，属文档层）。
+# 排除 scripts/ 其余全部（脚本运行时经 orchestra-env.sh 取参，已无 init 占位符）。
 FILES=$(find . -type f \( \
     -name "*.md" -o \
     -name "*.template" -o \
-    -path "./scripts/*" -o \
     -path "./.orchestra/*" -o \
     -name "settings.json" \
   \) \
+  \( -not -path "./scripts/*" -o -path "./scripts/.prompts-templates/*" \) \
   -not -path "./.git/*" \
   -not -path "./node_modules/*" \
-  -not -path "./scripts/.tokens/*" \
   -not -name ".gitignore" \
   -not -name "init.sh" \
   -not -name "LICENSE")
 
-# 关键 placeholder 全文替换
+# 关键 placeholder 全文替换。${PROJECT_ROOT} 在文档语境统一替换为工作区根
+# （文档里描述的路径都是状态层 / worker 工作面；工具链自身路径文档会直接写仓相对路径）。
 for f in $FILES; do
   sed -i \
     -e "s|\${PROJECT_NAME}|$PROJECT_NAME|g" \
-    -e "s|\${PROJECT_ROOT}|$PROJECT_ROOT|g" \
+    -e "s|\${PROJECT_ROOT}|$WORKSPACE|g" \
     -e "s|\${BUTLER_SESSION}|$BUTLER_SESSION|g" \
     -e "s|\${SESSION_PREFIX}|$SESSION_PREFIX|g" \
     -e "s|\${SERVICE_SESSION}|$SERVICE_SESSION|g" \
@@ -130,21 +215,21 @@ for f in $FILES; do
     -e "s|\${TEST_ACCOUNT}|$TEST_ACCOUNT|g" \
     "$f"
 done
-echo "  ✅ 替换完成（处理 $(echo "$FILES" | wc -w) 个文件）"
+echo "  ✅ 替换完成（处理 $(echo "$FILES" | wc -w) 个文件；scripts/ 未动）"
 
-# 3. 装 launcher
+# 4. 装 launcher（install.sh 自己 source orchestra-env.sh 取参，上面 conf 已就位）
 echo ""
-echo -e "${B}${BLUE}[2/3] 装 launcher 到 /usr/local/bin/...${R}"
-if [[ -w /usr/local/bin ]]; then
-  INSTALL_XHMAPI=$INSTALL_XHMAPI bash "$PROJECT_ROOT/scripts/install.sh"
+echo -e "${B}${BLUE}[3/4] 装 launcher 到 $ORCH_BIN_DIR/...${R}"
+if [[ -w "$ORCH_BIN_DIR" ]]; then
+  INSTALL_XHMAPI=$INSTALL_XHMAPI bash "$INIT_DIR/scripts/install.sh"
 else
-  echo -e "  ${YELLOW}⚠️  /usr/local/bin 不可写${R}"
-  echo "     要么 sudo INSTALL_XHMAPI=$INSTALL_XHMAPI bash scripts/install.sh；要么自己 PATH 加 $PROJECT_ROOT/scripts/"
+  echo -e "  ${YELLOW}⚠️  $ORCH_BIN_DIR 不可写${R}"
+  echo "     要么 sudo INSTALL_XHMAPI=$INSTALL_XHMAPI bash scripts/install.sh；要么自己 PATH 加 $INIT_DIR/scripts/"
 fi
 
-# 4. 生成最小 settings.local.json
+# 5. 生成最小 settings.local.json
 echo ""
-echo -e "${B}${BLUE}[3/3] 生成 .claude/settings.local.json...${R}"
+echo -e "${B}${BLUE}[4/4] 生成 .claude/settings.local.json...${R}"
 mkdir -p .claude
 if [[ -f .claude/settings.local.json ]]; then
   echo -e "  ${YELLOW}✓ 已存在，跳过${R}（要重置删了再跑）"
@@ -180,6 +265,12 @@ else
       "Bash(board_refresh_timestamp:*)",
       "Bash(board_move_to_history:*)",
       "Bash(board_set_summary:*)",
+      "Bash(board-sweep:*)",
+      "Bash(board-drift-fix:*)",
+      "Bash(board-upsert:*)",
+      "Bash(classify-cmd:*)",
+      "Bash(mcp-detect:*)",
+      "Bash(jsonl-tail-probe:*)",
       "Bash(stamp-append:*)",
       "Bash(changes-append:*)",
       "Bash(gen-pb-handoff:*)",
@@ -211,10 +302,14 @@ EOF
   echo "  ✅ 已生成（含 generic allow rules；自己加业务命令）"
 fi
 
-# 5. 完工
+# 6. 完工
 echo ""
 echo -e "${B}${GREEN}=== 完成 ===${R}"
 cat <<EOF
+
+参数都在仓根 orchestra.local.conf（不入 git）：
+  以后要改任何参数（项目名 / session 前缀 / CLI 命令 / API host …）直接编辑它，
+  scripts/ 运行时生效，**不用重跑 init.sh**。全参数清单见 orchestra.local.conf.example。
 
 下一步：
 
@@ -233,7 +328,7 @@ cat <<EOF
        which sshfs-check
        jsonl-status          # 全部 session（除管家）
        myjsonl               # 当前 cc jsonl UUID
-       sshfs-check           # 检 $PROJECT_ROOT 挂载健康（若在 sshfs 环境）
+       sshfs-check           # 检 $WORKSPACE 挂载健康（若在 sshfs 环境）
 EOF
 if [[ "$INSTALL_XHMAPI" = "1" ]]; then
 cat <<EOF
@@ -243,7 +338,7 @@ cat <<EOF
   5. xhmapi 用法（REST API curl wrapper）：
        xhmapi-token-load $TEST_ACCOUNT --paste  # 粘贴 token 入库
        xhmapi GET /some/path                    # 调接口
-       详见 scripts/xhmapi 头注释
+       host / 账号配置在 orchestra.local.conf（ORCH_API_HOST / ORCH_TEST_ACCOUNT）
 EOF
 fi
 cat <<EOF

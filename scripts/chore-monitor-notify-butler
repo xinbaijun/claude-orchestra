@@ -1,5 +1,5 @@
 #!/bin/bash
-# chore-monitor-notify-butler — 推通知到管家 cc (${BUTLER_SESSION})
+# chore-monitor-notify-butler — 推通知到管家 cc (${ORCH_BUTLER_SESSION})
 #
 # 替代 chore-monitor SOP 原 push 管家 inline bash（mktemp + load-buffer + paste-buffer + Enter）
 # 含节流 + 各 type 对应的节流窗口（60s / 24h / 1h / 6h / 60min）
@@ -15,17 +15,20 @@
 # 输出：stdout 一行
 #   PUSHED        — 真的 paste-buffer + Enter 推了
 #   THROTTLED     — 节流命中没推
-#   NO-BUTLER     — ${BUTLER_SESSION} 不存在
+#   NO-BUTLER     — ${ORCH_BUTLER_SESSION} 不存在
 #
-# 状态文件：$XHM_VAR/chore-monitor/notify.json （JSON map）
+# 状态文件：$ORCH_VAR/chore-monitor/notify.json （JSON map）
+
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 set -uo pipefail
 
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
-STATE_FILE="${CHORE_MONITOR_NOTIFY_STATE:-$XHM_VAR/chore-monitor/notify.json}"
-BUTLER_TARGET="${BUTLER_TARGET:-${BUTLER_SESSION}}"
+mkdir -p "$ORCH_VAR/chore-monitor" 2>/dev/null
+STATE_FILE="${CHORE_MONITOR_NOTIFY_STATE:-$ORCH_VAR/chore-monitor/notify.json}"
+BUTLER_TARGET="${BUTLER_TARGET:-${ORCH_BUTLER_SESSION}}"
 
 DRY_RUN=0
 if [[ "${1:-}" == "--dry-run" ]]; then
@@ -86,7 +89,7 @@ if (( DRY_RUN == 1 )); then
 fi
 
 # 真推
-TMPF=$(mktemp $XHM_VAR/chore-monitor/push-XXXXXX.txt)
+TMPF=$(mktemp $ORCH_VAR/chore-monitor/push-XXXXXX.txt)
 printf '%s' "$MSG" > "$TMPF"
 tmux load-buffer "$TMPF"
 rm -f "$TMPF"

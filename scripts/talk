@@ -10,11 +10,11 @@
 #
 # 内部 = tmux send-keys -t <session> "<msg>" + sleep 0.3 + Enter，加防呆：
 #   - target 不存在 fail-fast
-#   - butler ambiguous（${SERVICE_SESSION} / 管家 / butler）→ 显式 ${BUTLER_SESSION}
-#     （治 raw -t ${SERVICE_SESSION} 走 active window 误推别的 window 输入框案例）
+#   - butler ambiguous（$ORCH_SERVICE_SESSION / 管家 / butler）→ 显式 $ORCH_BUTLER_SESSION
+#     （治 raw -t 服务容器 session 走 active window 误推别的 window 输入框案例）
 #   - msg 含 \n → 拒绝（多行改 tpush <file>）
 #   - msg > 300 字 → 提示改 tpush 但继续执行
-#   - log audit $XHM_VAR/audit/talk.log（事后查谁推过啥）
+#   - log audit $ORCH_VAR/audit/talk.log（事后查谁推过啥）
 #
 # 跟 supervisor.md 同款分两步发：msg + sleep + Enter 分开（不连写），
 # 防 cc thinking 时 Enter 被吃掉 → paste 留输入框未 submit。
@@ -23,19 +23,19 @@
 #   0  推送成功
 #   1  参数错 / msg 含换行
 #   2  target session 不存在
-#   3  前缀闸拒绝（target 非 ^${SESSION_PREFIX} 且不在后端白名单；加 --force 强发）
+#   3  前缀闸拒绝（target 非 ^$ORCH_SESSION_PREFIX 且不在后端白名单；加 --force 强发）
 
 set -uo pipefail
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/audit" 2>/dev/null
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
+mkdir -p "$ORCH_VAR/audit" 2>/dev/null
 
 # ── resolve_target + guard_send_target 共享 lib（治 daemon F 自适应降频致旧后缀名失效 +
 #    前缀闸防误发非本项目 session）。resolve_target 不 echo，结果走全局 RESOLVE_OUT。
-_RT_LIB="$(dirname "${BASH_SOURCE[0]}")/resolve-target.sh"
-[[ -f "$_RT_LIB" ]] || _RT_LIB=${PROJECT_ROOT}/scripts/resolve-target.sh
 # shellcheck source=/dev/null
-source "$_RT_LIB"
+source "$(dirname "$(readlink -f "$0")")/resolve-target.sh"
 
 # leading flag：--force 跳过前缀闸（强发非本项目 / 非白名单 target）
 FORCE=0
@@ -52,14 +52,14 @@ if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
 
 防呆：
   - session 不存在 → fail-fast
-  - butler ambiguous（${SERVICE_SESSION} / 管家 / butler）→ 显式 ${BUTLER_SESSION}
+  - butler ambiguous（$ORCH_SERVICE_SESSION / 管家 / butler）→ 显式 $ORCH_BUTLER_SESSION
   - msg 含 \n → 拒（多行改 tpush）
   - msg > 300 字 → 提示但继续
 
 例：
   talk chore-runner "刚才 push 的 .prompts/foo.md 跑完告诉我"
-  talk butler "📢 some-worker /收工 完工 ⚪；可 kill"
-  talk ${SESSION_PREFIX}some-worker "你能把那个改回去吗"
+  talk butler "📢 some-worker /done 完工 ⚪；可 kill"
+  talk ${ORCH_SESSION_PREFIX}some-worker "你能把那个改回去吗"
 EOF
   exit 1
 fi
@@ -80,12 +80,12 @@ fi
 
 # 解析 target（结果走全局 RESOLVE_OUT，不污染 stdout）
 resolve_target "$INPUT" || {
-  echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
+  echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
   exit 2
 }
 SESSION="$RESOLVE_OUT"
 
-# 前缀闸：默认只放行 ^${SESSION_PREFIX} + 后端白名单；非白名单非本项目拒绝（防误发污染别人输入框）。
+# 前缀闸：默认只放行 ^$ORCH_SESSION_PREFIX + 后端白名单；非白名单非本项目拒绝（防误发污染别人输入框）。
 # --force 跳过（强发后端/外部 session，audit log 标 forced 便于回查）。
 GUARD_TAG=""
 if [[ "$FORCE" == "1" ]]; then
@@ -111,6 +111,6 @@ sleep 0.3
 tmux send-keys -t "$SESSION" Enter
 
 # audit log（best-effort，挂载失败不阻断）
-echo "$(date '+%F %T') talk$GUARD_TAG $SESSION ${msg_len}c: ${MSG:0:80}" >> $XHM_VAR/audit/talk.log 2>/dev/null || true
+echo "$(date '+%F %T') talk$GUARD_TAG $SESSION ${msg_len}c: ${MSG:0:80}" >> "$ORCH_VAR/audit/talk.log" 2>/dev/null || true
 
 echo "✅ talk → $SESSION (${msg_len}c)${GUARD_TAG:+ [$GUARD_TAG ]}"

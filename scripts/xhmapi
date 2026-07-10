@@ -5,7 +5,7 @@
 #   xhmapi GET /some/path
 #   xhmapi GET '/some/path?foo=bar'
 #   xhmapi POST /some/path '{"field":"value"}'
-#   xhmapi -u <account> GET /path             # 切账号（默认 ${TEST_ACCOUNT}）
+#   xhmapi -u <account> GET /path             # 切账号（默认 $ORCH_TEST_ACCOUNT）
 #   xhmapi -t <token> GET /path               # 临时 token 入参（不读 token 文件）
 #   xhmapi --raw GET /path                    # 不 jq 美化输出原始 body
 #   xhmapi --no-exit-fail GET /path           # code!=0 不 exit 1（管道兼容）
@@ -13,20 +13,32 @@
 #   xhmapi -h                                  # usage
 #
 # 默认：
-#   host = ${API_HOST}
-#   account = ${TEST_ACCOUNT}（token 文件 scripts/.tokens/${TEST_ACCOUNT}.txt）
+#   host = $ORCH_API_HOST（orchestra.local.conf 配；opt-in 参数，未配置时防呆退出）
+#   account = $ORCH_TEST_ACCOUNT（token 文件 $ORCH_VAR/tokens/<account>.txt）
 #   自动加 Authorization: Bearer <token>
 #   自动加 Content-Type: application/json（仅 POST/PUT/PATCH 有 body 时）
 #   默认 jq 美化输出（tty 自动彩色 / 管道纯文本），--raw 关
 #   默认 code!=0 → exit 1，--no-exit-fail 关
 #
+# token 缓存路径：$ORCH_VAR/tokens（工具链自己的 var 目录、随基建仓走），
+#   不放被管业务仓——避免往用户项目工作区塞敏感文件 / 污染其 git status。
+#
 # 配套：xhmapi-token-load 抽 token / 切账号
 
 set -uo pipefail
 
-HOST="${XHMAPI_HOST:-${API_HOST}}"
-TOKEN_DIR="${PROJECT_ROOT}/scripts/.tokens"
-DEFAULT_ACCOUNT="${TEST_ACCOUNT}"
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
+# 防呆：API host 是 opt-in 参数，未配置（空值）直接拒绝（XHMAPI_HOST env 临时覆盖除外）
+if [ -z "${XHMAPI_HOST:-}" ] && [ -z "${ORCH_API_HOST:-}" ]; then
+  echo "❌ ORCH_API_HOST 未配置 —— 在 orchestra.local.conf 配 ORCH_API_HOST=https://your-api-host 后再用" >&2
+  exit 2
+fi
+
+HOST="${XHMAPI_HOST:-${ORCH_API_HOST}}"
+TOKEN_DIR="${ORCH_VAR}/tokens"
+DEFAULT_ACCOUNT="${ORCH_TEST_ACCOUNT}"
 
 usage() {
   cat <<EOF
@@ -38,7 +50,7 @@ usage() {
   [body_json] POST/PUT/PATCH 时 body JSON 字符串（可省，会自动加 Content-Type）
 
 选项：
-  -u <acct>          切账号（默认 ${DEFAULT_ACCOUNT}）；token 文件 scripts/.tokens/<acct>.txt
+  -u <acct>          切账号（默认 ${DEFAULT_ACCOUNT:-<未配置，见 ORCH_TEST_ACCOUNT>}）；token 文件 $TOKEN_DIR/<acct>.txt
   -t, --token <tok>  临时 token 入参（不读 token 文件，优先级 -t > -u > 默认账号）
   --raw              输出原始 body（不 jq 美化）
   --no-exit-fail     code!=0 时仍 exit 0（管道 / 链式工具兼容）
@@ -46,9 +58,9 @@ usage() {
   -h                 显示本帮助
 
 环境变量：
-  XHMAPI_HOST   覆盖默认 host（默认 ${API_HOST}）
+  XHMAPI_HOST   覆盖默认 host（默认 \$ORCH_API_HOST = ${HOST}）
 
-依赖：curl + jq + scripts/.tokens/<account>.txt（用 xhmapi-token-load 抽取）
+依赖：curl + jq + $TOKEN_DIR/<account>.txt（用 xhmapi-token-load 抽取）
 EOF
 }
 
@@ -98,6 +110,11 @@ if [ -n "$TOKEN_OVERRIDE" ]; then
     exit 2
   fi
 else
+  # 防呆：默认账号是 opt-in 参数；没传 -u/-t 且 ORCH_TEST_ACCOUNT 空 → 拒绝
+  if [ -z "$ACCOUNT" ]; then
+    echo "❌ 未指定账号且 ORCH_TEST_ACCOUNT 未配置 —— 在 orchestra.local.conf 配 ORCH_TEST_ACCOUNT=<默认测试账号> 后再用（或 -u <account> / -t <token>）" >&2
+    exit 2
+  fi
   TOKEN_FILE="$TOKEN_DIR/${ACCOUNT}.txt"
   if [ ! -f "$TOKEN_FILE" ]; then
     cat >&2 <<EOF

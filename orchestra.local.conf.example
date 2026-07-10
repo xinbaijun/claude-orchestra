@@ -1,0 +1,62 @@
+# orchestra.local.conf.example — 本机部署参数样例（全参数注释形态）
+#
+# 用法：init.sh 会按你的交互回答自动生成仓根 orchestra.local.conf（只写非默认项）；
+# 也可以 `cp orchestra.local.conf.example orchestra.local.conf` 手工挑几行去掉注释。
+# orchestra.local.conf 不入 git —— 每台机器 / 每个实例的差异只写它，
+# 脚本文本永远不改，升级 = git pull。改完立即生效（scripts/ 每次运行经
+# scripts/orchestra-env.sh 读取），不用重跑 init.sh。
+#
+# 求值规则（见 scripts/orchestra-env.sh）：本文件被 source 后，未设置的参数
+# 才落回默认值；派生参数（ORCH_SESSION_PREFIX / ORCH_SERVICE_SESSION /
+# ORCH_JSONL_DIR）在本文件之后计算，改了上游（PROJECT_NAME / WORKSPACE）
+# 派生值自动跟着变，无需重复写。
+
+# ── 两根语义 ────────────────────────────────────────────────────────
+# ORCH_ROOT：工具链仓根，orchestra-env.sh 相对自身自定位，不在此配置。
+# ORCH_WORKSPACE：被管项目工作区根（docs/ai-workflow 状态层 / .prompts / worker cwd）。
+#   默认 = ORCH_ROOT（单仓形态零配置）；工具链装成独立「编队仓」管别的项目仓时才指过去。
+#ORCH_WORKSPACE="/path/to/managed/project"
+
+# 基建运行态目录（sentinel pidfile / state / log、audit log）。默认 $ORCH_ROOT/var
+#ORCH_VAR="/path/to/var"
+
+# ── 项目身份 / namespace（同宿主多实例共存的隔离面）────────────────
+# 项目名（kebab-case）。默认 my-project
+#ORCH_PROJECT_NAME="my-project"
+
+# 本项目 tmux session 名前缀（peek / sentinel 按 ^<prefix> 过滤）。默认 <项目名>-
+#ORCH_SESSION_PREFIX="my-project-"
+
+# 管家 tmux session 名。默认 manager
+#ORCH_BUTLER_SESSION="manager"
+
+# 服务容器 session（butler + chore-runner + chore-monitor windows 常驻）。默认 <prefix>services
+#ORCH_SERVICE_SESSION="my-project-services"
+
+# ── CLI / git ──────────────────────────────────────────────────────
+# Claude Code CLI 命令名。默认 claude
+#ORCH_CLI_CMD="claude"
+
+# git 命令名（可填自写 wrapper）。默认 git
+#ORCH_GIT_WRAPPER="git"
+
+# ── 派生参数手工覆盖（一般不用动）──────────────────────────────────
+# cc jsonl 项目目录。默认按 cc 键编码规则从 ORCH_WORKSPACE 派生：
+#   $HOME/.claude/projects/<WORKSPACE 非字母数字全替换为->
+#ORCH_JSONL_DIR="$HOME/.claude/projects/-path-to-workspace"
+
+# 代码子目录前缀（git root 下代码在子目录时，如 app/；扁平 repo 不配）。默认空
+#ORCH_PROJECT_SUBDIR="app/"
+
+# ── REST API 测试 wrapper（xhmapi，opt-in，不用不配）────────────────
+#ORCH_API_HOST="https://api.example.com"
+#ORCH_API_PREFIX="/v3"
+#ORCH_TEST_ACCOUNT="test_user"
+
+# ── launcher 安装目录 ──────────────────────────────────────────────
+# install.sh 往哪装薄壳 launcher。默认 /usr/local/bin
+#ORCH_BIN_DIR="/usr/local/bin"
+
+# ── 启用示例（多实例部署：编队仓管一个外部项目仓）───────────────────
+#ORCH_PROJECT_NAME="acme-app"
+#ORCH_WORKSPACE="/srv/repos/acme-app"

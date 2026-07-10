@@ -5,9 +5,9 @@
 # 就绪（poll capture-pane 看到 ❯ prompt 出现），不死等。
 #
 # 用法：
-#   tspawn <session> <prompt-file>                       默认自动加 ${SESSION_PREFIX} 前缀 + 自动 board_register（task="待补 worker 摸排"）
+#   tspawn <session> <prompt-file>                       默认自动加 $ORCH_SESSION_PREFIX 前缀 + 自动 board_register（task="待补 worker 摸排"）
 #   tspawn --task "<desc>" <session> <prompt-file>       带 task 描述 board_register（推荐，避免 worker 自己摸 task）
-#   tspawn --no-prefix <session> <prompt-file>           opt-out ${SESSION_PREFIX} 前缀
+#   tspawn --no-prefix <session> <prompt-file>           opt-out $ORCH_SESSION_PREFIX 前缀
 #   tspawn --no-board <session> <prompt-file>            opt-out 自动 board_register（极少用）
 #   tspawn --supervisor <chore-monitor|blanket-yes|self-autobatch|manager> <session> <prompt-file>
 #                                                        sentinel 路由 target（默认 chore-monitor）
@@ -19,15 +19,15 @@
 #
 # 项目管家层级：加「派单来源检验」闸门——把"派单管家专属"红线从 SOP 措辞下沉到
 # 脚本层强制。判定调用者（tmux display-message session:window）：
-#   - 真管家（${BUTLER_SESSION}）→ 放行一切（行为零变化）
-#   - 项目管家 ${SESSION_PREFIX}<projectx>-PB-L<n>-F<n> → 只放行 ${SESSION_PREFIX}<projectx>-* 命名空间内目标，
+#   - 真管家（$ORCH_BUTLER_SESSION）→ 放行一切（行为零变化）
+#   - 项目管家 <前缀><projectx>-PB-L<n>-F<n> → 只放行 <前缀><projectx>-* 命名空间内目标，
 #     spawn 成功后自动 talk 真管家（生命周期开始点通知）
 #   - 空 caller（不在 tmux / 手动跑）→ 放行（fail-open）
 #   - 其它（普通 worker / service worker）→ 拒绝（exit 5）
 #   override：TSPAWN_FORCE=1 跳过检验（bootstrap PB / 应急；loud log）
 #
-# 自动加前缀：环境里可能有别人的 tmux session，新 worker 默认 prepend `${SESSION_PREFIX}`
-# 方便 peek 等工具按前缀过滤；传入名已经 `${SESSION_PREFIX}` 开头时不双 prefix。
+# 自动加前缀：环境里可能有别人的 tmux session，新 worker 默认 prepend `$ORCH_SESSION_PREFIX`
+# 方便 peek 等工具按前缀过滤；传入名已经 `$ORCH_SESSION_PREFIX` 开头时不双 prefix。
 #
 # 自动 board_register（responsibility transfer）：worker 不必再做 Step 0.5（少一个
 # worker 必做的认知负担）。worker 仅在看到 board 已有自己那行 task 描述是"待补"时补详细描述。
@@ -44,6 +44,9 @@
 #   5  派单来源检验未过（非管家/项目管家越权调用 tspawn）
 
 set -euo pipefail
+
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 NO_PREFIX=0
 NO_BOARD=0
@@ -92,10 +95,10 @@ done
 SESSION="${1:?用法: tspawn [flags] <session> <prompt-file>（flags: --no-prefix/--no-board/--no-sentinel/--task/--supervisor/--trust/--scan-freq/--throttle）}"
 PROMPT="${2:?用法: tspawn [flags] <session> <prompt-file>}"
 
-# 默认自动加 ${SESSION_PREFIX} 前缀（已 ${SESSION_PREFIX} 开头时跳过避免双 prefix）
-if (( NO_PREFIX == 0 )) && [[ "$SESSION" != ${SESSION_PREFIX}* ]]; then
-  echo "ℹ️ 自动加 ${SESSION_PREFIX} 前缀：$SESSION → ${SESSION_PREFIX}$SESSION"
-  SESSION="${SESSION_PREFIX}$SESSION"
+# 默认自动加 $ORCH_SESSION_PREFIX 前缀（已该前缀开头时跳过避免双 prefix）
+if (( NO_PREFIX == 0 )) && [[ "$SESSION" != "$ORCH_SESSION_PREFIX"* ]]; then
+  echo "ℹ️ 自动加 ${ORCH_SESSION_PREFIX} 前缀：$SESSION → ${ORCH_SESSION_PREFIX}$SESSION"
+  SESSION="${ORCH_SESSION_PREFIX}$SESSION"
 fi
 
 # 注入 `-L<n>-F<n>` 后缀（tmux 名作 watchlist 单一真相）
@@ -140,10 +143,10 @@ fi
 # 判定调用者身份（session:window），决定能否派单 + 是否要通知真管家。
 # 真管家路径完全不变（早放行）；普通 worker 越权调 tspawn 被拒（红线脚本层强制）。
 PB_SPAWN=0          # 调用者是项目管家时置 1，spawn 成功后 talk 真管家
-PB_NS=""            # 项目管家的命名空间（${SESSION_PREFIX}<projectx>）
+PB_NS=""            # 项目管家的命名空间（<前缀><projectx>）
 CALLER_ID=""        # session:window，audit 用
 
-# 过渡期 allowlist：实验性项目管家（还没改用 ${SESSION_PREFIX}<projectx>-PB-L<n>-F<n> 后缀命名）。
+# 过渡期 allowlist：实验性项目管家（还没改用 <前缀><projectx>-PB-L<n>-F<n> 后缀命名）。
 # key=剥掉 -L<n>-F<n> 的 base 名，value=授权命名空间。新 PB 一律走 -PB- 后缀不进此表，
 # 这是 bridge，建议实验性 PB 下次重启改名带 -PB- 后缀。
 declare -A LEGACY_PB=()
@@ -162,18 +165,18 @@ else
   if [[ -z "$caller_session" ]]; then
     # 不在 tmux（手动 ssh / 脚本）→ fail-open 放行（保留灵活性，非安全边界）
     echo "ℹ️ 派单来源：未在 tmux 内（手动/脚本）→ 放行"
-  elif [[ "$caller_session" == "${SERVICE_SESSION}" && "$caller_window" == "butler" ]]; then
+  elif [[ "$caller_session" == "${ORCH_SERVICE_SESSION}" && "$caller_window" == "butler" ]]; then
     # 真管家（service 容器内 butler window）→ 放行一切（向后兼容，零行为变化）
     :
-  elif [[ "$caller_session" == "${BUTLER_SESSION}" ]]; then
+  elif [[ "$caller_session" == "${ORCH_BUTLER_SESSION}" ]]; then
     # 真管家（独立 butler session 形态）→ 放行一切
     :
-  elif [[ "$caller_session" == "${SERVICE_SESSION}" ]]; then
+  elif [[ "$caller_session" == "${ORCH_SERVICE_SESSION}" ]]; then
     # service 容器内非 butler window = chore-runner / chore-monitor → 拒
     echo "❌ 派单来源检验未过：调用者 $CALLER_ID（service worker）不能 tspawn。" >&2
     echo "   红线：派单是真管家专属。chore-runner 只起草 prompt，由真管家 tspawn。" >&2
     exit 5
-  elif [[ "$caller_session" =~ ^(${SESSION_PREFIX}.+)-PB-L[012]-F[0-4]$ ]]; then
+  elif [[ "$caller_session" =~ ^(${ORCH_SESSION_PREFIX}.+)-PB-L[012]-F[0-4]$ ]]; then
     # 项目管家 → 只放行自己命名空间内目标
     PB_NS="${BASH_REMATCH[1]}"
     if [[ "$SESSION" == "$PB_NS-"* ]]; then
@@ -187,7 +190,7 @@ else
   else
     # 过渡期 allowlist：实验性项目管家（还没改 -PB- 后缀名）
     legacy_base=""
-    if [[ "$caller_session" =~ ^(${SESSION_PREFIX}.+)-L[012]-F[0-4]$ ]]; then
+    if [[ "$caller_session" =~ ^(${ORCH_SESSION_PREFIX}.+)-L[012]-F[0-4]$ ]]; then
       legacy_base="${BASH_REMATCH[1]}"
     fi
     if [[ -n "$legacy_base" && -n "${LEGACY_PB[$legacy_base]:-}" ]]; then
@@ -212,20 +215,20 @@ fi
 # ── --dry-run 短路：来源检验过了就打印计划退出，不真起 cc ─────────────────────
 if (( DRY_RUN == 1 )); then
   echo "🧪 --dry-run：来源检验通过，将执行以下计划（不真起 cc）："
-  echo "   - 起 detached session: $SESSION (cwd ${PROJECT_ROOT}) + ${CLI_CMD}"
+  echo "   - 起 detached session: $SESSION (cwd ${ORCH_WORKSPACE}) + ${ORCH_CLI_CMD}"
   echo "   - 注入 prompt: $PROMPT ($(wc -l < "$PROMPT") 行)"
   (( NO_BOARD == 0 ))    && echo "   - board_register \"$SESSION\" \"${TASK:-待补 worker 摸排}\""
   (( NO_SENTINEL == 0 )) && echo "   - sentinel watch（tmux 名含 trust+tier 后缀，daemon 自动拾取）"
-  (( PB_SPAWN == 1 ))    && echo "   - 🐣 talk ${BUTLER_SESSION}（项目管家生命周期开始点通知）"
+  (( PB_SPAWN == 1 ))    && echo "   - 🐣 talk ${ORCH_BUTLER_SESSION}（项目管家生命周期开始点通知）"
   exit 0
 fi
 
-# 1. 起 detached session（cwd = ${PROJECT_ROOT} 让 cc 启动在 repo 根）+ 启 cc
+# 1. 起 detached session（cwd = $ORCH_WORKSPACE 让 CLI 启动在被管工作区根）+ 启 cc
 # -x 200 -y 40：detached pane 默认掉进 tmux default-size 80x24，cc 渲染 >24 行权限框时
 #   底锚顶裁、选项行漏在可截屏区外 → daemon capture-pane 看不见 → L0 秒批不触发（卡框事故）。
 #   40 行装下绝大多数框，从源头消除盲区。不锁 window-size manual：用户 attach 时跟随其终端尺寸。
-tmux new-session -d -s "$SESSION" -x 200 -y 40 -c ${PROJECT_ROOT}
-tmux send-keys -t "$SESSION" "${CLI_CMD}" Enter
+tmux new-session -d -s "$SESSION" -x 200 -y 40 -c "$ORCH_WORKSPACE"
+tmux send-keys -t "$SESSION" "${ORCH_CLI_CMD}" Enter
 
 # 2. poll cc 就绪（最多 60s，每 0.5s 查一次 capture-pane 看 ❯ prompt；见 ❯ 即继续不死等。
 #    revive 同款 until-loop 是 120s；spawn 场景 60s 已覆盖 update 横幅拖慢的 ~20-25s 实测值）
@@ -291,7 +294,7 @@ fi
 #    自动 talk 真管家报备（脚本兜底，PB 忘不了）。best-effort 不阻断。
 if (( PB_SPAWN == 1 )); then
   if command -v talk >/dev/null 2>&1 && \
-     talk ${BUTLER_SESSION} "🐣 项目管家 ${CALLER_ID%%:*} 派出子对话 $SESSION (命名空间 $PB_NS-*)" >/dev/null 2>&1; then
+     talk "${ORCH_BUTLER_SESSION}" "🐣 项目管家 ${CALLER_ID%%:*} 派出子对话 $SESSION (命名空间 $PB_NS-*)" >/dev/null 2>&1; then
     echo "✅ 已 talk 真管家（生命周期开始点通知：派出 $SESSION）"
   else
     echo "⚠️ talk 真管家失败（不致命；PB 可手动 talk 补报）" >&2

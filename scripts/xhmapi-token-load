@@ -14,19 +14,24 @@
 #   2. 连续读 `║ ` 行（dio 把 token 切成多块）
 #   3. 去掉 `║ ` 前缀 + Bearer + 行间空格 → concat
 #   4. 验证 JWT 3 段 base64url + alg + payload 字段（默认 HS512 + app_login_user_key）
-#   5. 写到 scripts/.tokens/<account>.txt（chmod 600）
+#   5. 写到 $ORCH_VAR/tokens/<account>.txt（chmod 600）
 #
 # 默认 log 源按账号选（可被 --from 覆盖）— 模板默认逻辑（按业务定制）：
-#   test_* → logs/new_user_log.txt
-#   其它 → logs/token_log.txt
+#   test_* → $ORCH_WORKSPACE/logs/new_user_log.txt
+#   其它 → $ORCH_WORKSPACE/logs/token_log.txt
 #
-# Token 是敏感数据，scripts/.tokens/ 应加进 .gitignore，永不入 repo。
+# token 缓存路径：$ORCH_VAR/tokens（工具链自己的 var 目录、随基建仓走），
+#   不放被管业务仓——避免往用户项目工作区塞敏感文件 / 污染其 git status。
+#   Token 是敏感数据，var/ 已整体 gitignore，永不入 repo。
 
 set -uo pipefail
 
-TOKEN_DIR="${PROJECT_ROOT}/scripts/.tokens"
-DEFAULT_LOG="${PROJECT_ROOT}/logs/token_log.txt"
-GUEST_LOG="${PROJECT_ROOT}/logs/new_user_log.txt"
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
+TOKEN_DIR="${ORCH_VAR}/tokens"
+DEFAULT_LOG="${ORCH_WORKSPACE}/logs/token_log.txt"
+GUEST_LOG="${ORCH_WORKSPACE}/logs/new_user_log.txt"
 
 # 按账号挑默认 log（test_* 走游客日志）— 业务相关，按需改
 pick_default_log() {
@@ -52,7 +57,7 @@ usage() {
   --verify <account>    校验 token 字段是否对（alg + payload 含 app_login_user_key）
   -h                    本帮助
 
-输出文件：scripts/.tokens/<account>.txt（一行 raw token，无 Bearer 前缀，chmod 600）
+输出文件：$TOKEN_DIR/<account>.txt（一行 raw token，无 Bearer 前缀，chmod 600）
 EOF
 }
 

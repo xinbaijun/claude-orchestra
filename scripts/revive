@@ -18,8 +18,8 @@
 #      A. grep session_board.md 找该 row 的 jsonl=<前 8 位>，ls 完整 UUID
 #      B. A 失败兜底：grep 所有 jsonl 内容找 "Session renamed to: <name>"
 #      --as 模式：显式给 uuid，8 位 prefix → ls 找全 UUID；36 位 → 直接用
-#   3. tmux new-session -d -s <name> -c ${PROJECT_ROOT}
-#   4. send-keys "${CLI_CMD} --resume <uuid>" Enter
+#   3. tmux new-session -d -s <name> -c $ORCH_WORKSPACE
+#   4. send-keys "$ORCH_CLI_CMD --resume <uuid>" Enter
 #   5. until-loop 等 cc UI ready
 #   6. sentinel 接管：缺 `-L<n>-F<n>` 后缀 → 默认 auto-rename 加 `-L2-F1`（--no-rename opt-out）
 #   7. board 状态检测 / 自动搬板 / 提示管家
@@ -32,6 +32,9 @@
 #   3  找不到 jsonl UUID
 
 set -euo pipefail
+
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 NEW_NAME_MODE=0
 RESUME_HINT=""
@@ -60,8 +63,8 @@ else
   SESSION="${1:?用法: revive [--no-rename] <session-name> 或 revive [--no-rename] --as <new-name> <uuid-or-prefix>}"
 fi
 
-BOARD="${PROJECT_ROOT}/docs/ai-workflow/session_board.md"
-JSONL_DIR="${JSONL_DIR}"
+BOARD="${ORCH_WORKSPACE}/docs/ai-workflow/session_board.md"
+JSONL_DIR="${ORCH_JSONL_DIR}"
 
 # Step 1: session 已存在防呆
 if tmux has-session -t "$SESSION" 2>/dev/null; then
@@ -160,14 +163,14 @@ echo "🔍 找到 UUID: $uuid"
 # Step 3-4: 起 tmux + cc --resume
 # -x 200 -y 40：同 tspawn，避免 detached pane 掉进 24 行 default-size 致 cc 超高框顶裁、
 #   daemon 截不到选项行（卡框盲区）。详 tspawn 同段注释。
-tmux new-session -d -s "$SESSION" -x 200 -y 40 -c ${PROJECT_ROOT}
-tmux send-keys -t "$SESSION" "${CLI_CMD} --resume $uuid" Enter
+tmux new-session -d -s "$SESSION" -x 200 -y 40 -c "$ORCH_WORKSPACE"
+tmux send-keys -t "$SESSION" "${ORCH_CLI_CMD} --resume $uuid" Enter
 
 # Step 5: until-loop 等 cc UI 出来（cc --resume 大 jsonl 需 60-90s，原 8s 死等会误报失败）
 # 用单字符 `❯` literal（跟 tspawn 一致），fresh 首屏 + resume 恢复态都能命中
 # （cc --resume 恢复旧对话**不**出引导，只出底部输入框 `❯` 提示符）
 # 40 × 3s = 120s 最长等，命中立刻 break；超时真失败 → exit 2
-echo "⏳ 等 cc UI ready（${CLI_CMD} --resume 大 jsonl 通常需 30-90s）..."
+echo "⏳ 等 cc UI ready（${ORCH_CLI_CMD} --resume 大 jsonl 通常需 30-90s）..."
 UI_READY=0
 for i in $(seq 1 40); do
   if tmux capture-pane -t "$SESSION:0" -p 2>/dev/null | grep -qF '❯'; then
@@ -190,9 +193,9 @@ EOF
 fi
 
 cat <<EOF
-✅ revived $SESSION（${CLI_CMD} 已起，hot context 应该接上了）
+✅ revived $SESSION（${ORCH_CLI_CMD} 已起，hot context 应该接上了）
    attach 验证：tmux attach -t $SESSION
-   看到老对话上下文 → 成功；看到 "Welcome to Claude Code" → resume 失败 fresh ${CLI_CMD} 起了
+   看到老对话上下文 → 成功；看到欢迎首屏 → resume 失败 fresh ${ORCH_CLI_CMD} 起了
 EOF
 
 # Step 6: sentinel 自动接管（tmux 名作真相后，名带 `-L<n>-F<n>` 后缀 daemon 自动拾取）
@@ -262,8 +265,8 @@ elif awk '/^## 历史活跃$/,/^---$/' "$BOARD" 2>/dev/null | grep -qE "^- 20[0-
   mv "$BOARD.tmp2" "$BOARD"
   rm -f "$BOARD.tmp1"
 
-  # commit（cd ${PROJECT_ROOT} 保 ${GIT_WRAPPER} 跑在 repo 根目录）
-  (cd ${PROJECT_ROOT} && ${GIT_WRAPPER} add-commit docs/ai-workflow/session_board.md \
+  # commit（cd $ORCH_WORKSPACE 保 git wrapper 跑在被管工作区 repo 根）
+  (cd "$ORCH_WORKSPACE" && ${ORCH_GIT_WRAPPER} add-commit docs/ai-workflow/session_board.md \
      -m "chore(board): $SESSION revive 后自动搬板（历史 → 活跃）")
 
   echo "  ✅ board 自动搬板完成"

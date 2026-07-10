@@ -19,8 +19,15 @@
 #   共 N 个 commit
 #
 # 设计哲学：脚本越笨越好。加工（同主题合并 / 翻译 / 分时段 / 列阻塞）交给管家或 /daily SOP 做。
+#
+# 注：git log 跑在当前 cwd 所在仓（git wrapper 按 cwd 锚仓）；要看被管工作区的
+# 提交请在 $ORCH_WORKSPACE 下跑。旧版可选的 PROJECT_SUBDIR 子目录过滤占位已移除；
+# 如需限定子目录，可自行传 pathspec 或设可选 env ORCH_PROJECT_SUBDIR 的定制版。
 
 set -e
+
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 case "${1:-today}" in
   today|"")
@@ -53,7 +60,7 @@ esac
 echo "## $LABEL"
 echo ""
 
-${GIT_WRAPPER} log \
+${ORCH_GIT_WRAPPER} log \
   --since "$SINCE_DATE 00:00:00" \
   --until "$UNTIL_DATE 23:59:59" \
   --reverse \
@@ -63,7 +70,7 @@ ${GIT_WRAPPER} log \
 
 echo ""
 echo "---"
-COUNT=$(${GIT_WRAPPER} log \
+COUNT=$(${ORCH_GIT_WRAPPER} log \
   --since "$SINCE_DATE 00:00:00" \
   --until "$UNTIL_DATE 23:59:59" \
   --oneline 2>/dev/null | wc -l)

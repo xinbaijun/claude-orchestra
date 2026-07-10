@@ -7,21 +7,24 @@
 # cc 只跑 `peek` 拿全部数据 + 解读 + 写报告。
 #
 # 用法：
-#   peek                    默认只巡视 ${SESSION_PREFIX} 前缀 session（过滤掉别人的 tmux session）
-#   peek --all              显示所有 session（包括非 ${SESSION_PREFIX} 前缀的）
+#   peek                    默认只巡视 $ORCH_SESSION_PREFIX 前缀 session（过滤掉别人的 tmux session）
+#   peek --all              显示所有 session（包括非 $ORCH_SESSION_PREFIX 前缀的）
 #   peek <session>          单 session 简化（只输出 capture + jsonl-status）
 #   peek --no-drift         跳过板漂 check
 #   peek --no-commit        跳过 butler dirty check
 #   peek -h | --help        usage
 #
 # 共享 tmux server 时（root 账户上可能有别人的 tmux session），默认按
-# ^${SESSION_PREFIX} 前缀过滤；${SERVICE_SESSION} 容器（管家 + chore-runner +
+# ^$ORCH_SESSION_PREFIX 前缀过滤；$ORCH_SERVICE_SESSION 容器（管家 + chore-runner +
 # chore-monitor 3 window）字面量也算命中。加 --all flag 跳过过滤显示全部。
 
 set -uo pipefail
 
-EXCLUDE_SESSION="${EXCLUDE_SESSION:-${SERVICE_SESSION}}"
-BOARD=${PROJECT_ROOT}/docs/ai-workflow/session_board.md
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
+EXCLUDE_SESSION="${EXCLUDE_SESSION:-${ORCH_SERVICE_SESSION}}"
+BOARD="${ORCH_WORKSPACE}/docs/ai-workflow/session_board.md"
 SHOW_DRIFT=1
 SHOW_COMMIT=1
 SHOW_ALL=0
@@ -31,15 +34,15 @@ CAP_LINES=50          # 每 worker capture-pane 取末 N 行（--brief 降到 15
 usage() {
   cat <<EOF
 用法：peek [session] [--all] [--brief] [--no-drift] [--no-commit]
-  peek                    默认只巡视 ${SESSION_PREFIX} 前缀 session（capture 末 50 行）
+  peek                    默认只巡视 ${ORCH_SESSION_PREFIX} 前缀 session（capture 末 50 行）
   peek --brief            capture 段降到末 15 行（治 fleet 大时 capture 占 88% 噪音；
                           结构化段 jsonl/drift/token/memory 不变；/peek 状态展示推荐）
-  peek --all              显示所有 session（包括非 ${SESSION_PREFIX} 前缀的）
+  peek --all              显示所有 session（包括非 ${ORCH_SESSION_PREFIX} 前缀的）
   peek <session>          单 session 简化（只 capture + jsonl-status）
   peek --no-drift         跳过板漂 check
   peek --no-commit        跳过 butler dirty check
 环境变量：
-  EXCLUDE_SESSION         排除的服务容器 session 名（默认 ${SERVICE_SESSION}）
+  EXCLUDE_SESSION         排除的服务容器 session 名（默认 ${ORCH_SERVICE_SESSION}）
 EOF
 }
 
@@ -55,12 +58,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# 默认按 ${SESSION_PREFIX} 前缀过滤；--all 时不过滤显示全部
+# 默认按 $ORCH_SESSION_PREFIX 前缀过滤；--all 时不过滤显示全部
 prefix_filter() {
   if (( SHOW_ALL == 1 )); then
     cat
   else
-    grep -E "^(${SESSION_PREFIX}|${SERVICE_SESSION}$)"
+    grep -E "^(${ORCH_SESSION_PREFIX}|${ORCH_SERVICE_SESSION}$)"
   fi
 }
 
@@ -71,7 +74,7 @@ else
   sessions=$(tmux ls 2>/dev/null | grep -v "^${EXCLUDE_SESSION}:" | cut -d: -f1 | prefix_filter)
 fi
 
-# Service worker 列表（${SERVICE_SESSION} 内 3 个 window：butler + 2 service worker）
+# Service worker 列表（$ORCH_SERVICE_SESSION 内 3 个 window：butler + 2 service worker）
 SERVICE_WORKERS=(butler chore-runner chore-monitor)
 
 # Step 2: capture-pane 每 worker 末 50 行（60 行 buffer 取末 50 行；butler /peek +
@@ -91,11 +94,11 @@ done
 # 单 session 模式不带 service worker（轻量）
 if [[ -z "$SINGLE_SESSION" ]]; then
   echo ""
-  echo "----- service workers (${SERVICE_SESSION}:butler / chore-runner / chore-monitor) -----"
+  echo "----- service workers (${ORCH_SERVICE_SESSION}:butler / chore-runner / chore-monitor) -----"
   for w in "${SERVICE_WORKERS[@]}"; do
-    echo "----- ${SERVICE_SESSION}:$w -----"
-    if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$w"; then
-      tmux capture-pane -t "${SERVICE_SESSION}:$w" -p -S -60 2>/dev/null | tail -"$CAP_LINES"
+    echo "----- ${ORCH_SERVICE_SESSION}:$w -----"
+    if tmux list-windows -t "${ORCH_SERVICE_SESSION}" -F '#W' 2>/dev/null | grep -qx "$w"; then
+      tmux capture-pane -t "${ORCH_SERVICE_SESSION}:$w" -p -S -60 2>/dev/null | tail -"$CAP_LINES"
     else
       echo "(window not found)"
     fi
@@ -110,9 +113,9 @@ if [[ -n "$SINGLE_SESSION" ]]; then
 else
   jsonl-status 2>/dev/null
   echo ""
-  echo "service workers (${SERVICE_SESSION}):"
+  echo "service workers (${ORCH_SERVICE_SESSION}):"
   # tail -n +3 skip 表头两行（主表已打过）
-  jsonl-status ${SERVICE_SESSION}:butler ${SERVICE_SESSION}:chore-runner ${SERVICE_SESSION}:chore-monitor 2>/dev/null | tail -n +3
+  jsonl-status "${ORCH_SERVICE_SESSION}:butler" "${ORCH_SERVICE_SESSION}:chore-runner" "${ORCH_SERVICE_SESSION}:chore-monitor" 2>/dev/null | tail -n +3
 fi
 
 # 单 session 模式不跑板漂 + dirty check（轻量）
@@ -136,7 +139,7 @@ fi
 if (( SHOW_COMMIT == 1 )); then
   echo ""
   echo "=== butler_decisions dirty check ==="
-  if ${GIT_WRAPPER} status --porcelain 2>&1 | grep -q "docs/ai-workflow/butler_decisions.md"; then
+  if ${ORCH_GIT_WRAPPER} status --porcelain 2>&1 | grep -q "docs/ai-workflow/butler_decisions.md"; then
     echo "dirty"
   else
     echo "clean"
@@ -149,7 +152,7 @@ fi
 # 新鲜度），不重新 capture。比 Step 6 的 rss 进程物理内存靠谱。
 echo ""
 echo "=== cc 上下文 token（footer /clear to save Nk，比内存靠谱）==="
-STATE_FILE=${PROJECT_ROOT}/var/sentinel/state.json
+STATE_FILE="${ORCH_VAR}/sentinel/state.json"
 if [[ -f "$STATE_FILE" ]]; then
   CTX_NOW=$(date +%s)
   # 有值的：按 token 从大到小（大头在上），floor 取整 + 新鲜度标记

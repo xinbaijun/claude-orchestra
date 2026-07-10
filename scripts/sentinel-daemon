@@ -1,15 +1,18 @@
 #!/bin/bash
 # sentinel-daemon — 统一监督 daemon
-# resolve_target helper 透明 fallback ${SERVICE_SESSION}:<window>（service worker 搬家用）
+# resolve_target helper 透明 fallback ${ORCH_SERVICE_SESSION}:<window>（service worker 搬家用）
 # 取代散在多处的 N 个 watchdog-light bash 进程 + butler-helper-5s 永久版。
+
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 set -uo pipefail
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/sentinel" "$XHM_VAR/tmp" "$XHM_VAR/contexts" 2>/dev/null
+mkdir -p "$ORCH_VAR/sentinel" "$ORCH_VAR/tmp" "$ORCH_VAR/contexts" 2>/dev/null
 
-EVENTS=$XHM_VAR/sentinel/events.json
-LOG=$XHM_VAR/sentinel/daemon.log
+EVENTS=$ORCH_VAR/sentinel/events.json
+LOG=$ORCH_VAR/sentinel/daemon.log
 PIDFILE=/var/run/sentinel-daemon.pid
 
 for tool in jq sha1sum tmux; do
@@ -39,8 +42,8 @@ log_line() {
 }
 
 # sshfs_healthy — source 公共库（去重 — 原 inline 实现搬到 scripts/sshfs_healthy.sh）
-# 仍保持「检 ${PROJECT_ROOT} 默认 + timeout 2 ls 防 hang」语义；scripts/sshfs_healthy.sh 单点维护
-source ${PROJECT_ROOT}/scripts/sshfs_healthy.sh
+# 仍保持「检 $ORCH_WORKSPACE 默认 + timeout 2 ls 防 hang」语义；scripts/sshfs_healthy.sh 单点维护
+source ${ORCH_ROOT}/scripts/sshfs_healthy.sh
 
 # fail-fast 自愈阈值（治 sshfs 死 → daemon flock 死扛长时间无人监督案例）
 # 主循环连续 N 次 sshfs unhealthy → exit 99 让 keeper respawn 拿新 fd
@@ -63,7 +66,7 @@ log_line "daemon 启动 pid=$$ source=tmux-name-suffix"
 PERM_FRAME_REGEX='Do you want to proceed\?|Yes, and don.t ask again|Yes, allow all edits during this session|❯[[:space:]]+1\.[[:space:]]Yes|❯[[:space:]]+2\.[[:space:]]No'
 
 # ── tier + throttle 表（trust L0-L2 对齐 F0-F4 起点）────
-# 后缀编码 trust × tier：${SESSION_PREFIX}foo-L<n>-F<n>；service worker 同模式（chore-runner-L0-F0）
+# 后缀编码 trust × tier：${ORCH_SESSION_PREFIX}foo-L<n>-F<n>；service worker 同模式（chore-runner-L0-F0）
 # tier 决定 scan 频率，trust 决定撞框 dispatch + cooldown；rename-session/rename-window 调档
 # throttle 跟 trust 绑（看到同 hash 多久不重批），不跟 freq 绑（多久看一眼）
 # 旧版本 throttle 跟 tier 绑统一 60s（除 F0=30s），实测 L0 service worker cc parser quirk
@@ -152,36 +155,36 @@ parse_tmux_name_suffix() {
   return 1
 }
 
-# discover_workers — 从 tmux ls + ${SERVICE_SESSION} window 列表枚举所有 managed worker
-# 业务 worker：独立 session，前缀 `${SESSION_PREFIX}` 不强制（用户可叫别的前缀 + -L2-F1 等）
-# service worker：${SERVICE_SESSION} 内 window；过滤掉 butler（管家自己不被监督）
+# discover_workers — 从 tmux ls + ${ORCH_SERVICE_SESSION} window 列表枚举所有 managed worker
+# 业务 worker：独立 session，前缀 `${ORCH_SESSION_PREFIX}` 不强制（用户可叫别的前缀 + -L2-F1 等）
+# service worker：${ORCH_SERVICE_SESSION} 内 window；过滤掉 butler（管家自己不被监督）
 # 输出（每行一个）：session_name（独立）或 window_name（service worker，无 session: 前缀，跟原 watchlist key 模式一致）
-# 注意：daemon 不主动加 `:0`；resolve_target 负责把 chore-runner-L0-F0 映射到 ${SERVICE_SESSION}:chore-runner-L0-F0
+# 注意：daemon 不主动加 `:0`；resolve_target 负责把 chore-runner-L0-F0 映射到 ${ORCH_SERVICE_SESSION}:chore-runner-L0-F0
 discover_workers() {
-  # 业务 worker：所有独立 session 名，过滤掉 ${SERVICE_SESSION} 容器自己 + 必须能 parse suffix
+  # 业务 worker：所有独立 session 名，过滤掉 ${ORCH_SERVICE_SESSION} 容器自己 + 必须能 parse suffix
   local s
   while IFS= read -r s; do
     [[ -z "$s" ]] && continue
-    [[ "$s" == "${SERVICE_SESSION}" ]] && continue
+    [[ "$s" == "${ORCH_SERVICE_SESSION}" ]] && continue
     parse_tmux_name_suffix "$s" >/dev/null 2>&1 && echo "${s}:0"
   done < <(tmux ls -F '#{session_name}' 2>/dev/null)
 
-  # service worker：${SERVICE_SESSION} 内 window；必须能 parse suffix（butler 没后缀自动排除）
-  if tmux has-session -t ${SERVICE_SESSION} 2>/dev/null; then
+  # service worker：${ORCH_SERVICE_SESSION} 内 window；必须能 parse suffix（butler 没后缀自动排除）
+  if tmux has-session -t ${ORCH_SERVICE_SESSION} 2>/dev/null; then
     local w
     while IFS= read -r w; do
       [[ -z "$w" ]] && continue
       parse_tmux_name_suffix "$w" >/dev/null 2>&1 && echo "$w"
-    done < <(tmux list-windows -t ${SERVICE_SESSION} -F '#{window_name}' 2>/dev/null)
+    done < <(tmux list-windows -t ${ORCH_SERVICE_SESSION} -F '#{window_name}' 2>/dev/null)
   fi
 }
 
 # resolve_target — 输入 short name / 带后缀 / 含 `:`，输出实际 tmux target
 # 优先级：
 # (1) input 含 `:` → 原样
-# (2) ${SERVICE_SESSION} 内 window 精确匹配 `<input>` → ${SERVICE_SESSION}:<input>
-# (3) ${SERVICE_SESSION} 内 window 模糊匹配 `<input>-L<n>-F<n>` → ${SERVICE_SESSION}:<匹配的>（service worker alias）
-#     用途：脚本里仍写 `tpush chore-monitor`，自动 resolve 到 `${SERVICE_SESSION}:chore-monitor-L0-F0`
+# (2) ${ORCH_SERVICE_SESSION} 内 window 精确匹配 `<input>` → ${ORCH_SERVICE_SESSION}:<input>
+# (3) ${ORCH_SERVICE_SESSION} 内 window 模糊匹配 `<input>-L<n>-F<n>` → ${ORCH_SERVICE_SESSION}:<匹配的>（service worker alias）
+#     用途：脚本里仍写 `tpush chore-monitor`，自动 resolve 到 `${ORCH_SERVICE_SESSION}:chore-monitor-L0-F0`
 # (4) 独立 session 精确匹配 → 原样
 # (5) 独立 session 模糊匹配 `<input>-L<n>-F<n>` → 匹配的（业务 worker alias）
 # (6) 都找不到 → 原样 + return 1
@@ -191,16 +194,16 @@ resolve_target() {
     echo "$input"
     return 0
   fi
-  # (2) ${SERVICE_SESSION} 内 window 精确
-  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
-    echo "${SERVICE_SESSION}:$input"
+  # (2) ${ORCH_SERVICE_SESSION} 内 window 精确
+  if tmux list-windows -t ${ORCH_SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
+    echo "${ORCH_SERVICE_SESSION}:$input"
     return 0
   fi
-  # (3) ${SERVICE_SESSION} 内 window 模糊：找 `<input>-L<n>-F<n>` 匹配
+  # (3) ${ORCH_SERVICE_SESSION} 内 window 模糊：找 `<input>-L<n>-F<n>` 匹配
   local match
-  match=$(tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -E "^${input}-L[012]-F[0-4]$" | head -1)
+  match=$(tmux list-windows -t ${ORCH_SERVICE_SESSION} -F '#W' 2>/dev/null | grep -E "^${input}-L[012]-F[0-4]$" | head -1)
   if [[ -n "$match" ]]; then
-    echo "${SERVICE_SESSION}:$match"
+    echo "${ORCH_SERVICE_SESSION}:$match"
     return 0
   fi
   # (4) 独立 session 精确
@@ -228,7 +231,7 @@ WATCHLIST_LAST_READ=0
 # ── state snapshot（治 chore-monitor-tick 重复 scrape 问题）──
 # 主 tick 末尾 atomic write 整 state 文件给 chore-monitor-tick 直接读，
 # 省 cc 一次 capture-pane × N entries 重劳。
-STATE=$XHM_VAR/sentinel/state.json
+STATE=$ORCH_VAR/sentinel/state.json
 declare -A ENTRY_STATE_TMUX_ALIVE
 declare -A ENTRY_STATE_FRAME_PRESENT
 declare -A ENTRY_STATE_FRAME_KIND
@@ -266,8 +269,8 @@ CONTEXTS_SNAPSHOTS_MAX=3       # rolling 最近 N 个 snapshot（<session>.txt +
 # tmux 名作真相后，service worker 带 `-L0-F0` 后缀，剥后缀比对 base name
 is_service_worker() {
   local key="$1"
-  local base="${key##*:}"                  # 剥 `${SERVICE_SESSION}:` 前缀（原 session 名形态）
-  base="${base#${SERVICE_SESSION}-}"       # 剥 `${SERVICE_SESSION}-` 前缀（safe_name 脱敏形态：`:` → `-`）
+  local base="${key##*:}"                  # 剥 `${ORCH_SERVICE_SESSION}:` 前缀（原 session 名形态）
+  base="${base#${ORCH_SERVICE_SESSION}-}"       # 剥 `${ORCH_SERVICE_SESSION}-` 前缀（safe_name 脱敏形态：`:` → `-`）
   base="${base%-L[012]-F[0-4]}"            # 剥 `-L<n>-F<n>` 后缀（L0-L2，含 L0 service worker）
   case "$base" in
     chore-runner|chore-monitor) return 0 ;;
@@ -279,16 +282,16 @@ is_service_worker() {
 # write_state 末尾顺手 append 一行精简快照到 jsonl ring buffer。
 # 触发：STATE_DIRTY=1（按 scan_freq_sec 自动稀疏，重复行不写）。
 # rotate：每 60 次 append check 一次 size > 10MB → tail 截一半。
-HISTORY=$XHM_VAR/sentinel/history.jsonl
+HISTORY=$ORCH_VAR/sentinel/history.jsonl
 HISTORY_MAX_BYTES=$((10 * 1024 * 1024))
 HISTORY_ROTATE_CHECK_EVERY=60
 HISTORY_APPEND_COUNTER=0
 
 # ── context cache（治 monitor / 撞框响应重复 capture-pane + jsonl 反查）──
-# 每 scan 末尾 atomic write $XHM_VAR/contexts/<session>.txt：
+# 每 scan 末尾 atomic write $ORCH_VAR/contexts/<session>.txt：
 # 含 pane tail 50 + last user msg + last assistant intent + jsonl mtime header。
 # 读：撞框 LLM-JUDGE / /monitor Step 5.1 直接 cat 一份，省 tmux capture + jq tail jsonl。
-CONTEXTS_DIR=$XHM_VAR/contexts
+CONTEXTS_DIR=$ORCH_VAR/contexts
 
 # ── daemon log rotate（治长期增长）──
 LOG_MAX_BYTES=$((5 * 1024 * 1024))   # 5 MB
@@ -418,7 +421,7 @@ verify_frame_still_present() {
   return 0
 }
 
-# write_state — atomic write $XHM_VAR/sentinel/state.json（主 tick 末尾调）
+# write_state — atomic write $ORCH_VAR/sentinel/state.json（主 tick 末尾调）
 # 用 jq 拼整个 JSON + mktemp + mv 避免 reader 读到半文件
 write_state() {
   (( STATE_DIRTY == 0 )) && return 0
@@ -466,7 +469,7 @@ write_state() {
     entry_jsons+=("$entry_json")
   done
   local tmp
-  tmp=$(mktemp $XHM_VAR/sentinel/state.XXXXXX) || return 1
+  tmp=$(mktemp $ORCH_VAR/sentinel/state.XXXXXX) || return 1
   if (( ${#entry_jsons[@]} == 0 )); then
     printf '{"timestamp":"%s","workers":[]}\n' "$ts" > "$tmp"
   else
@@ -478,7 +481,7 @@ write_state() {
   STATE_DIRTY=0
 }
 
-# write_history — append 精简 entry 一行到 $XHM_VAR/sentinel/history.jsonl
+# write_history — append 精简 entry 一行到 $ORCH_VAR/sentinel/history.jsonl
 # 只挂时序判断要看的字段（去 jsonl/commit/scan_freq/last_scan_ts 等不变量）。
 # 触发：跟 write_state 同节奏（STATE_DIRTY=1 → 跟 scan_freq_sec 自动稀疏）。
 write_history() {
@@ -533,13 +536,13 @@ rotate_history() {
   total_lines=$(wc -l < "$HISTORY")
   half=$(( total_lines / 2 ))
   (( half < 1 )) && return 0
-  tmp=$(mktemp $XHM_VAR/sentinel/history.XXXXXX) || return 1
+  tmp=$(mktemp $ORCH_VAR/sentinel/history.XXXXXX) || return 1
   tail -n "$half" "$HISTORY" > "$tmp"
   mv -f "$tmp" "$HISTORY"
   log_line "✂️ history.jsonl rotated: ${total_lines} → ${half} lines (size=${size}B)"
 }
 
-# write_context — 单 session atomic write $XHM_VAR/contexts/<session>.txt
+# write_context — 单 session atomic write $ORCH_VAR/contexts/<session>.txt
 # 调用：每 scan 末尾，传 session + pane_tail + jsonl_path
 #
 # - 服务 worker 黑名单 → chore-monitor/chore-runner 跳过不写
@@ -554,7 +557,7 @@ write_context() {
     return 0
   fi
 
-  # 文件名脱敏 `:` → `-`（部分文件系统把 `:` 当 ADS 分隔符，写 `${SESSION_PREFIX}foo:0.txt` 会变 0B 主流 + ADS）
+  # 文件名脱敏 `:` → `-`（部分文件系统把 `:` 当 ADS 分隔符，写 `${ORCH_SESSION_PREFIX}foo:0.txt` 会变 0B 主流 + ADS）
   local safe_name="${session//:/-}"
   local ts user_msg="" asst_intent="" jsonl_mtime="" sep=$'\x1f'
   ts=$(date '+%Y-%m-%d %H:%M:%S')
@@ -643,7 +646,7 @@ cleanup_contexts_orphans() {
     # 剥末尾 `.<digit>` rolling backup 后缀拿原 safe_name
     local orig_base="${base%.[0-9]}"
     # service worker 永远不该有 contexts 文件，清掉
-    # safe_name 是 `:` → `-`，所以 orig_base 形如 `${SERVICE_SESSION}-chore-runner-L0-F0`
+    # safe_name 是 `:` → `-`，所以 orig_base 形如 `${ORCH_SERVICE_SESSION}-chore-runner-L0-F0`
     if is_service_worker "$orig_base"; then
       rm -f "$f" && rmcount=$((rmcount + 1))
       continue
@@ -663,7 +666,7 @@ rotate_daemon_log() {
   size=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
   (( size <= LOG_MAX_BYTES )) && return 0
   local tmp
-  tmp=$(mktemp $XHM_VAR/sentinel/daemon.log.XXXXXX) || return 1
+  tmp=$(mktemp $ORCH_VAR/sentinel/daemon.log.XXXXXX) || return 1
   tail -n "$LOG_KEEP_LINES" "$LOG" > "$tmp"
   mv -f "$tmp" "$LOG"
   log_line "✂️ daemon.log rotated: keep ${LOG_KEEP_LINES} lines (was ${size}B)"
@@ -696,7 +699,7 @@ read_workers() {
   local key parsed_name trust freq throttle parsed
   while IFS= read -r key; do
     [[ -z "$key" ]] && continue
-    # key 形如 `${SESSION_PREFIX}foo-L2-F1:0`（业务）或 `chore-monitor-L0-F0`（service worker window）
+    # key 形如 `${ORCH_SESSION_PREFIX}foo-L2-F1:0`（业务）或 `chore-monitor-L0-F0`（service worker window）
     # parse 用 key 去掉 `:N` 尾巴拿原 session/window 名
     parsed_name="${key%%:*}"
     if ! parsed=$(parse_tmux_name_suffix "$parsed_name"); then
@@ -742,7 +745,7 @@ handle_frame_chore_monitor() {
   if (( new_count < 2 )); then
     log_line "skip chore-monitor: $session 撞框第 ${new_count} 次（silent 观察） \"$cmd_summary\""
     local tmp_cm
-    tmp_cm=$(mktemp $XHM_VAR/sentinel/events-XXXXXX.json)
+    tmp_cm=$(mktemp $ORCH_VAR/sentinel/events-XXXXXX.json)
     jq --arg s "$session" --arg h "$hash" --argjson ts "$now" --argjson c "$new_count" \
        '.[$s] = {hash: $h, ts: $ts, count: $c}' "$EVENTS" > "$tmp_cm" 2>/dev/null && mv "$tmp_cm" "$EVENTS"
     return
@@ -750,12 +753,12 @@ handle_frame_chore_monitor() {
 
   local monitor_target
   monitor_target=$(resolve_target "chore-monitor") || {
-    log_line "⚠️ chore-monitor target 不存在（既不是独立 session 也不在 ${SERVICE_SESSION} window），skip"
+    log_line "⚠️ chore-monitor target 不存在（既不是独立 session 也不在 ${ORCH_SERVICE_SESSION} window），skip"
     return
   }
   local msg="📛 $session 撞权限框：$cmd_summary 时间 $ts_short（已撞 ${new_count} 次）"
   local tmpf
-  tmpf=$(mktemp $XHM_VAR/sentinel/notify-XXXXXX.txt)
+  tmpf=$(mktemp $ORCH_VAR/sentinel/notify-XXXXXX.txt)
   printf '%s' "$msg" > "$tmpf"
   tmux load-buffer "$tmpf" 2>/dev/null
   rm -f "$tmpf"
@@ -765,7 +768,7 @@ handle_frame_chore_monitor() {
   log_line "→ chore-monitor ($monitor_target): $session 撞 \"$cmd_summary\" (第 ${new_count} 次)"
 
   local tmp_cm
-  tmp_cm=$(mktemp $XHM_VAR/sentinel/events-XXXXXX.json)
+  tmp_cm=$(mktemp $ORCH_VAR/sentinel/events-XXXXXX.json)
   jq --arg s "$session" --arg h "$hash" --argjson ts "$now" --argjson c "$new_count" \
      '.[$s] = {hash: $h, ts: $ts, count: $c}' "$EVENTS" > "$tmp_cm" 2>/dev/null && mv "$tmp_cm" "$EVENTS"
 }
@@ -814,7 +817,7 @@ handle_frame() {
       tmux send-keys -t "$local_target" Enter 2>/dev/null
       log_line "→ L0 ($local_target): $session 无条件批 \"$cmd_summary\""
       echo "[$(date '+%Y-%m-%d %H:%M:%S')] L0 $session: \"$cmd_summary\"" \
-        >> $XHM_VAR/sentinel/blanket-yes.log
+        >> $ORCH_VAR/sentinel/blanket-yes.log
       ;;
     L1|L2)
       local local_target
@@ -826,11 +829,11 @@ handle_frame() {
       local cmd_text safe
       cmd_text=$(echo "$tail" | grep -E '^[[:space:]]*([A-Za-z0-9_/.-]+)' | tail -5)
       safe=0
-      if echo "$cmd_text" | grep -qE '(^|[[:space:]/])(peek|sentinel|revive|tspawn|tpush|restart-chore|jsonl-status|myjsonl|chore-monitor-step[0-9]+-[a-z-]+|chore-monitor-mcp-detect|butler_commit|board_register|board_move_to_history|board_refresh_timestamp|date|echo|ls|cat|head|tail|wc|grep|awk|jq|stat|touch|mkdir|rmdir|sshfs-check)([[:space:]]|$)'; then
+      if echo "$cmd_text" | grep -qE '(^|[[:space:]/])(peek|sentinel|revive|tspawn|tpush|restart-chore|jsonl-status|myjsonl|chore-monitor-step[0-9]+-[a-z-]+|chore-monitor-mcp-detect|mcp-detect|jsonl-tail-probe|butler_commit|board_register|board_move_to_history|board_refresh_timestamp|date|echo|ls|cat|head|tail|wc|grep|awk|jq|stat|touch|mkdir|rmdir|sshfs-check)([[:space:]]|$)'; then
         safe=1
-      elif echo "$cmd_text" | grep -qE '^[[:space:]]*'"${GIT_WRAPPER}"'[[:space:]]+(status|log|diff|show|branch|add-commit|ls-files|config|remote)'; then
+      elif echo "$cmd_text" | grep -qE '^[[:space:]]*'"${ORCH_GIT_WRAPPER}"'[[:space:]]+(status|log|diff|show|branch|add-commit|ls-files|config|remote)'; then
         safe=1
-      elif echo "$cmd_text" | grep -qE '^[[:space:]]*source[[:space:]]+'"${PROJECT_ROOT}"'/scripts/[a-zA-Z0-9_-]+\.sh'; then
+      elif echo "$cmd_text" | grep -qE '^[[:space:]]*source[[:space:]]+'"${ORCH_ROOT}"'/scripts/[a-zA-Z0-9_-]+\.sh'; then
         safe=1
       elif echo "$cmd_text" | grep -qE '^[[:space:]]*tmux[[:space:]]+(ls|capture-pane|list-windows|list-clients|list-panes|display-message)'; then
         safe=1
@@ -848,7 +851,7 @@ handle_frame() {
       tmux send-keys -t "$local_target" Enter 2>/dev/null
       log_line "→ $trust ($local_target): $session 安全清单内自批 \"$cmd_summary\""
       echo "[$(date '+%Y-%m-%d %H:%M:%S')] $trust $session: \"$cmd_summary\" (matched 安全清单)" \
-        >> $XHM_VAR/sentinel/self-rescue.log
+        >> $ORCH_VAR/sentinel/self-rescue.log
       ;;
     *)
       log_line "⚠️ 未知 trust=$trust for session=$session，skip"
@@ -857,7 +860,7 @@ handle_frame() {
   esac
 
   local tmp
-  tmp=$(mktemp $XHM_VAR/sentinel/events-XXXXXX.json)
+  tmp=$(mktemp $ORCH_VAR/sentinel/events-XXXXXX.json)
   jq --arg s "$session" --arg h "$hash" --argjson ts "$now" \
      '.[$s] = {hash: $h, ts: $ts}' "$EVENTS" > "$tmp" 2>/dev/null && mv "$tmp" "$EVENTS"
 }
@@ -997,19 +1000,19 @@ handle_rate_limit() {
   RATE_LIMIT_BACKOFF["$session"]=$next
   log_line "🔄 rate-limit-resume $session: 发「$RATE_LIMIT_RESUME_TEXT」续（退避 ${backoff}s → 下次 ${next}s）"
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] rate-limit-resume $session: 发「$RATE_LIMIT_RESUME_TEXT」（退避 ${backoff}s→${next}s）" \
-    >> $XHM_VAR/sentinel/rate-limit-resume.log
+    >> $ORCH_VAR/sentinel/rate-limit-resume.log
 }
 
-# check_notifications — 监视 notifications.md 新 entry，tpush ${BUTLER_SESSION}
+# check_notifications — 监视 notifications.md 新 entry，tpush ${ORCH_BUTLER_SESSION}
 # 弥补 service worker（chore-runner / chore-monitor）+ 偶尔 worker 自己 commit 后不响 BEL 导致管家漏看完工通知。
 # 不用 inotify（sshfs FUSE 上不稳）—— 用 stat mtime 比对 + awk grep 顶部新 entry。
-# state 文件 $XHM_VAR/sentinel/notif-lastseen.line 存上次顶部 entry full text。
+# state 文件 $ORCH_VAR/sentinel/notif-lastseen.line 存上次顶部 entry full text。
 # 首次跑（state 不存在）写当前顶部不 push（防历史洪水）。
 # self-trigger 防护：state mtime 同步 notif mtime，下一轮 mtime_now <= mtime_seen 短路 return；
 # sentinel 自己 push notif 后这条 entry 也会被检测到再 push 一次（自报上线，可接受）。
 check_notifications() {
-  local notif=${PROJECT_ROOT}/docs/ai-workflow/notifications.md
-  local state=$XHM_VAR/sentinel/notif-lastseen.line
+  local notif=${ORCH_WORKSPACE}/docs/ai-workflow/notifications.md
+  local state=$ORCH_VAR/sentinel/notif-lastseen.line
 
   # sshfs 健康检测复用现有 helper（主循环已 short-circuit，这里冗余防御）
   if ! sshfs_healthy; then
@@ -1080,16 +1083,16 @@ check_notifications() {
   count=$(echo "$new_entries" | wc -l)
 
   # 写 push 文件（截断每条到 200 字，避免 push 过长）
-  local push_file=$XHM_VAR/tmp/butler-notif-push.txt
+  local push_file=$ORCH_VAR/tmp/butler-notif-push.txt
   {
     echo "📢 sentinel watch: notifications.md 新增 $count 条"
     echo ""
     echo "$new_entries" | head -10 | cut -c1-200
   } > "$push_file"
 
-  # tpush ${BUTLER_SESSION}（含 Step 0 防呆，butler 卡权限框时 skip 不打扰）
+  # tpush ${ORCH_BUTLER_SESSION}（含 Step 0 防呆，butler 卡权限框时 skip 不打扰）
   if command -v tpush >/dev/null 2>&1; then
-    tpush ${BUTLER_SESSION} "$push_file" 2>&1 | tail -1 >> "$LOG"
+    tpush ${ORCH_BUTLER_SESSION} "$push_file" 2>&1 | tail -1 >> "$LOG"
   else
     log_line "notif-watch: tpush 不存在，跳过 push（请检查 install.sh）"
   fi
@@ -1098,7 +1101,7 @@ check_notifications() {
   echo "$current_top" > "$state"
   touch -r "$notif" "$state"
 
-  log_line "notif-watch: pushed $count new entry to ${BUTLER_SESSION}"
+  log_line "notif-watch: pushed $count new entry to ${ORCH_BUTLER_SESSION}"
 }
 
 read_workers
@@ -1108,7 +1111,7 @@ gc_tmp   # 启动时清一次 /tmp stale marker / .bak / .new（>24h）
 while true; do
   sleep 1
 
-  # notifications.md 新 entry 检测（轻量 stat mtime 短路 + tpush ${BUTLER_SESSION}）
+  # notifications.md 新 entry 检测（轻量 stat mtime 短路 + tpush ${ORCH_BUTLER_SESSION}）
   # function 自己 sshfs_healthy 短路 + mtime 短路，每秒跑成本 = 一次 stat call
   check_notifications
 
@@ -1168,7 +1171,7 @@ while true; do
       ENTRY_STATE_FRAME_KIND["$session"]=""
       ENTRY_STATE_FOCUS_HERE["$session"]=false
       ENTRY_STATE_ACTIVE_WIN["$session"]=""
-      log_line "session $session 不存在（既不是独立 session 也不是 ${SERVICE_SESSION} window），下次重读时若仍未 unregister 会刷掉 cache"
+      log_line "session $session 不存在（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION} window），下次重读时若仍未 unregister 会刷掉 cache"
       continue
     fi
 
@@ -1215,7 +1218,7 @@ while true; do
 
     # ── 重字段：jsonl/commit/user_age + mcp_failed（节流 = entry scan_freq）──
     # 跑在 scan_freq 内已自然节流；step3 自带 Path B fallback 处理 service worker
-    step3_json=$(chore-monitor-step3-jsonl-tail "$SES" 2>/dev/null || echo '{"jsonl":"","commit":"","user_age_min":-1}')
+    step3_json=$(jsonl-tail-probe "$SES" 2>/dev/null || echo '{"jsonl":"","commit":"","user_age_min":-1}')
     ENTRY_STATE_JSONL["$session"]=$(echo "$step3_json" | jq -r '.jsonl // ""' 2>/dev/null)
     # 拿到有效 jsonl → upsert BASE_JSONL 缓存（基名 key，跨 -F 改名存活，供 retier 升回）
     if [[ -n "${ENTRY_STATE_JSONL[$session]:-}" ]]; then
@@ -1223,7 +1226,7 @@ while true; do
     fi
     ENTRY_STATE_COMMIT["$session"]=$(echo "$step3_json" | jq -r '.commit // ""' 2>/dev/null)
     ENTRY_STATE_USER_AGE_MIN["$session"]=$(echo "$step3_json" | jq -r '.user_age_min // -1' 2>/dev/null)
-    ENTRY_STATE_MCP_FAILED["$session"]=$(chore-monitor-mcp-detect "$SES" 2>/dev/null || echo "")
+    ENTRY_STATE_MCP_FAILED["$session"]=$(mcp-detect "$SES" 2>/dev/null || echo "")
 
     # ── contexts cache write（给撞框 / /monitor 直接读省 capture+jq）──
     write_context "$session" "$tail" "${ENTRY_STATE_JSONL[$session]:-}"

@@ -30,7 +30,7 @@
 #   - 切片文件带元数据头（归档自/覆盖区间/条数/关键词/入档日期）
 #     + 归档目录 README「📚 归档清单（TOC）」补一行（首次归档自动生成 README）
 #   - 本工具只写文件不 commit：commit 由调用方按各自惯例落地；若 docs/_archive/ 在
-#     .gitignore 内（模板默认如此）则切片天然不入库，否则记得随下次 ${GIT_WRAPPER} commit 带上
+#     .gitignore 内（模板默认如此）则切片天然不入库，否则记得随下次 $ORCH_GIT_WRAPPER commit 带上
 #   - flock 防多 worker 并发写（/tmp/changes-append.lock）
 #
 # 测试 hermetic 重定向（仅供测试脚本，生产勿用）：
@@ -40,6 +40,9 @@
 #       [📦 已归档 M 条 → <slice>（README TOC 已补行）]
 
 set -uo pipefail
+
+# 运行时参数（ORCH_WORKSPACE 等）单点求值
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 TARGET=""; TITLE=""; DATE_OVERRIDE=""; THRESHOLD=1500; NO_ARCHIVE=0; DRY=0
 POS=0
@@ -66,19 +69,19 @@ done
 }
 
 # ---- 目标解析（含测试重定向）----
-WORKFLOW_DIR="${PROJECT_ROOT}/docs/ai-workflow"
+WORKFLOW_DIR="$ORCH_WORKSPACE/docs/ai-workflow"
 if [[ -n "${CHANGES_APPEND_FILE:-}" ]]; then
   FILE="$CHANGES_APPEND_FILE"
   ARCHIVE_DIR="${CHANGES_APPEND_ARCHIVE_DIR:?测试重定向须同时给 CHANGES_APPEND_ARCHIVE_DIR}"
   ARCHIVE_FROM_LABEL="$FILE"
 elif [[ "$TARGET" == "central" ]]; then
   FILE="$WORKFLOW_DIR/claude_changes.md"
-  ARCHIVE_DIR="${PROJECT_ROOT}/docs/_archive/claude_changes"
+  ARCHIVE_DIR="$ORCH_WORKSPACE/docs/_archive/claude_changes"
   ARCHIVE_FROM_LABEL="claude_changes.md（中央层）"
   [[ -f "$FILE" ]] || { echo "❌ 中央层文件不存在: $FILE（模板自带种子，检查是否被移走）" >&2; exit 1; }
 else
   FILE="$WORKFLOW_DIR/${TARGET}-claude_changes.md"
-  ARCHIVE_DIR="${PROJECT_ROOT}/docs/_archive/claude_changes/$TARGET"
+  ARCHIVE_DIR="$ORCH_WORKSPACE/docs/_archive/claude_changes/$TARGET"
   ARCHIVE_FROM_LABEL="${TARGET}-claude_changes.md（项目层）"
   if [[ ! -f "$FILE" ]]; then
     # 项目层首用自动建档（不报死；schema 说明照中央层种子精简版）

@@ -9,7 +9,7 @@
 #
 # 数据源：cc jsonl（不是 tmux pane scrollback）
 #   - cc 2.x pane 提交即清 user 输入，scrollback 抓不到
-#   - jsonl 在 ${JSONL_DIR}/<sessionId>.jsonl
+#   - jsonl 在 ${ORCH_JSONL_DIR}/<sessionId>.jsonl
 #   - Path A：tmux pane_pid → pgrep claude → sessions/<cc_pid>.json sessionId
 #   - Path B 兜底：grep "Session renamed to: <sess>" 反查最新 jsonl
 #
@@ -30,9 +30,13 @@
 #   - 用户原话措辞模糊（"调整下" / "看着办"）不算 directive（关键词清单卡死）
 #   - 命中后 audit log 必须显示截短原话，事后误判可追溯
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 
-JSONL_DIR="${JSONL_DIR}"
+JSONL_DIR="${ORCH_JSONL_DIR}"
 SESSIONS_DIR="$HOME/.claude/sessions"
 MAX_USER_MSGS=5  # 抓最后 5 条真人 user 输入（覆盖最近几屏对话）
 

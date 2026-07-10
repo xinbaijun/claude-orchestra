@@ -2,8 +2,8 @@
   "_meta": {
     "version": "2026-06-04",
     "spec": "chore-monitor safe / danger 命令分类规则",
-    "consumer": "scripts/chore-monitor-classify-cmd",
-    "test": "scripts/test/chore-monitor-classify-cmd.test.sh"
+    "consumer": "scripts/classify-cmd",
+    "test": "scripts/test/classify-cmd.test.sh"
   },
   "safe_simple": [
     {
@@ -28,8 +28,8 @@
     },
     {
       "name": "gitwrapper-add-commit",
-      "regex": "^(cat[[:space:]]+<<[^|]+\\|[[:space:]]+)?${GIT_WRAPPER}[[:space:]]+(add-commit|add|commit|status|log|diff|branch|show|ls-files|config|remote)([[:space:]]|$)",
-      "reason": "${GIT_WRAPPER} 子命令脚本层已 allow / 撞框算 cc 异常"
+      "regex": "^(cat[[:space:]]+<<[^|]+\\|[[:space:]]+)?${ORCH_GIT_WRAPPER}[[:space:]]+(add-commit|add|commit|status|log|diff|branch|show|ls-files|config|remote)([[:space:]]|$)",
+      "reason": "${ORCH_GIT_WRAPPER} 子命令脚本层已 allow / 撞框算 cc 异常"
     },
     {
       "name": "tmux-automation",
@@ -58,8 +58,8 @@
     },
     {
       "name": "chore-monitor-helper",
-      "regex": "^chore-monitor-(log|step0|step3|step45|step5|mcp-detect|classify-cmd|watchlist-sweep|notify-butler|board-upsert|drift-check|pre-batch-verify|auto-approve)([[:space:]]|$)",
-      "reason": "chore-monitor 自身打包脚本（trusted ASCII path）"
+      "regex": "^(chore-monitor-(log|step0|step3|step45|step5|mcp-detect|classify-cmd|watchlist-sweep|notify-butler|board-upsert|drift-check|pre-batch-verify|auto-approve)|board-upsert|classify-cmd|mcp-detect|jsonl-tail-probe)([[:space:]]|$)",
+      "reason": "chore-monitor 自身打包脚本（trusted ASCII path；含 2026-07 改名后短名）"
     },
     {
       "name": "echo-tmp-log",
@@ -130,14 +130,14 @@
     }
   ],
   "bounded_paths": {
-    "_doc": "safe 前缀：mv/cp/mkdir/rmdir 的 src/dst 必须以这些之一开头才算 safe。模板默认前缀，按项目实际目录在 init.sh 调整。",
+    "_doc": "safe 前缀：mv/cp/mkdir/rmdir 的 src/dst 必须以这些之一开头才算 safe。${ORCH_WORKSPACE}/${ORCH_ROOT} 为显式占位字符串，由消费方脚本（scripts/classify-cmd）加载时 sed 展开成运行时真实值。",
     "prefixes": [
       "docs/",
-      "${PROJECT_ROOT}/docs/",
+      "${ORCH_WORKSPACE}/docs/",
       ".prompts/",
-      "${PROJECT_ROOT}/.prompts/",
+      "${ORCH_WORKSPACE}/.prompts/",
       "scripts/",
-      "${PROJECT_ROOT}/scripts/"
+      "${ORCH_ROOT}/scripts/"
     ],
     "system_blocklist": [
       "/etc/",

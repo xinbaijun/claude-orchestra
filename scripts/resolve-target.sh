@@ -18,13 +18,13 @@
 # resolve_target 不 echo（避免污染工具 stdout），结果走全局 RESOLVE_OUT；返回 0 找到 / 1 没找到。
 #
 # 优先级（命中即返）：
-#   (1) butler ambiguous（${SERVICE_SESSION} / ${BUTLER_SESSION}）→ ${SERVICE_SESSION}:<live butler 窗名，容忍 -L0-F0 后缀>  RESOLVE_KIND=butler
+#   (1) butler ambiguous（$ORCH_SERVICE_SESSION / $ORCH_BUTLER_SESSION）→ $ORCH_SERVICE_SESSION:<live butler 窗名，容忍 -L0-F0 后缀>  RESOLVE_KIND=butler
 #   (2) input 含 `:` → 原样（已是 session:window 形式）                       RESOLVE_KIND=passthrough
 #   (3) 独立 session 精确（tmux has-session）                                 RESOLVE_KIND=exact
-#   (4) ${SERVICE_SESSION} 内 window 精确 → ${SERVICE_SESSION}:<input>        RESOLVE_KIND=exact
+#   (4) $ORCH_SERVICE_SESSION 内 window 精确 → $ORCH_SERVICE_SESSION:<input>  RESOLVE_KIND=exact
 #   (5) 独立 session 基名兜底：剥 input 的 -L<n>-F<n> 后缀拿基名 → 匹配
 #       live `^<base>-L[012]-F[0-4]$`（head -1 取首个）                      RESOLVE_KIND=fuzzy
-#   (6) ${SERVICE_SESSION} 内 window 基名兜底（同 (5)）                       RESOLVE_KIND=fuzzy
+#   (6) $ORCH_SERVICE_SESSION 内 window 基名兜底（同 (5)）                    RESOLVE_KIND=fuzzy
 #   (7) 都找不到 → 原样 + return 1                                           RESOLVE_KIND=none
 #
 # 关键设计（区别于 daemon resolve_target）：(5)(6) **先剥 input 自带的（可能 stale）-L<n>-F<n>
@@ -38,6 +38,10 @@
 [[ -n "${_RESOLVE_TARGET_LIB_LOADED:-}" ]] && return 0
 _RESOLVE_TARGET_LIB_LOADED=1
 
+# 运行时参数（ORCH_SERVICE_SESSION / ORCH_BUTLER_SESSION / ORCH_SESSION_PREFIX 等）单点求值
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/orchestra-env.sh"
+
 resolve_target() {
   local input="$1"
   RESOLVE_KIND=none
@@ -45,11 +49,11 @@ resolve_target() {
   # (1) butler ambiguous → 显式锚 butler window（butler 带 -L0-F0 后缀让 daemon 监督，
   #     这里动态发现 butler 真实窗名容忍后缀；不再硬编码裸 butler 名）
   case "$input" in
-    ${SERVICE_SESSION}|${BUTLER_SESSION})
+    "$ORCH_SERVICE_SESSION"|"$ORCH_BUTLER_SESSION")
       RESOLVE_KIND=butler
       local _bw
-      _bw=$(tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -E "^${BUTLER_SESSION}(-L[0-9]-F[0-9])?$" | head -1)
-      RESOLVE_OUT="${SERVICE_SESSION}:${_bw:-${BUTLER_SESSION}}"
+      _bw=$(tmux list-windows -t "$ORCH_SERVICE_SESSION" -F '#W' 2>/dev/null | grep -E "^${ORCH_BUTLER_SESSION}(-L[0-9]-F[0-9])?$" | head -1)
+      RESOLVE_OUT="${ORCH_SERVICE_SESSION}:${_bw:-$ORCH_BUTLER_SESSION}"
       return 0 ;;
   esac
   # (2) 已含 : → 原样
@@ -62,9 +66,9 @@ resolve_target() {
   if tmux has-session -t "=$input" 2>/dev/null; then
     RESOLVE_KIND=exact; RESOLVE_OUT="$input"; return 0
   fi
-  # (4) ${SERVICE_SESSION} 内 window 精确
-  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
-    RESOLVE_KIND=exact; RESOLVE_OUT="${SERVICE_SESSION}:$input"; return 0
+  # (4) $ORCH_SERVICE_SESSION 内 window 精确
+  if tmux list-windows -t "$ORCH_SERVICE_SESSION" -F '#W' 2>/dev/null | grep -qx "$input"; then
+    RESOLVE_KIND=exact; RESOLVE_OUT="${ORCH_SERVICE_SESSION}:$input"; return 0
   fi
   # 基名兜底：先剥 input 自带（可能 stale）的 -L<n>-F<n> 后缀拿基名
   local base match
@@ -74,10 +78,10 @@ resolve_target() {
   if [[ -n "$match" ]]; then
     RESOLVE_KIND=fuzzy; RESOLVE_OUT="$match"; return 0
   fi
-  # (6) ${SERVICE_SESSION} 内 window 基名模糊
-  match=$(tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -E "^${base}-L[012]-F[0-4]$" | head -1)
+  # (6) $ORCH_SERVICE_SESSION 内 window 基名模糊
+  match=$(tmux list-windows -t "$ORCH_SERVICE_SESSION" -F '#W' 2>/dev/null | grep -E "^${base}-L[012]-F[0-4]$" | head -1)
   if [[ -n "$match" ]]; then
-    RESOLVE_KIND=fuzzy; RESOLVE_OUT="${SERVICE_SESSION}:$match"; return 0
+    RESOLVE_KIND=fuzzy; RESOLVE_OUT="${ORCH_SERVICE_SESSION}:$match"; return 0
   fi
   # (7) 都没
   RESOLVE_KIND=none; RESOLVE_OUT="$input"; return 1
@@ -86,16 +90,17 @@ resolve_target() {
 # ── 后端 / 外部 session 白名单 + 发送前缀闸（talk/tpush 共用，kill-worker 不用）──────
 #
 # 治：resolve_target 的 (3)(4) 精确 + (5)(6) 基名兜底**不限前缀** → talk/tpush 能命中任何
-# session（外部后端、别人的非 ${SESSION_PREFIX} 对话）。手滑（名字打错 / 复制错）就把消息
-# 发到非咱们的对话污染别人输入框。本闸把 talk/tpush 对齐 kill-worker 的 ${SESSION_PREFIX} 围栏，
+# session（外部后端、别人的非 $ORCH_SESSION_PREFIX 对话）。手滑（名字打错 / 复制错）就把消息
+# 发到非咱们的对话污染别人输入框。本闸把 talk/tpush 对齐 kill-worker 的 $ORCH_SESSION_PREFIX 围栏，
 # 但 talk/tpush 是**通信**不是 destructive → 加后端白名单豁免跨项目通信。
 #
-# 配置化：白名单外置到 `${ORCHESTRA_CONF:-${PROJECT_ROOT}/.orchestra}/backend-whitelist.conf`，
-# 每行一个 session 基名（剥 -L<n>-F<n> 后缀）。**默认空 = 只能发本项目 ${SESSION_PREFIX} 前缀对话**。
+# 配置化：白名单外置到 `${ORCHESTRA_CONF:-$ORCH_WORKSPACE/.orchestra}/backend-whitelist.conf`
+# （工作区态），每行一个 session 基名（剥 -L<n>-F<n> 后缀）。
+# **默认空 = 只能发本项目 $ORCH_SESSION_PREFIX 前缀对话**。
 # 加新后端 / 外部可通信 session：在该 conf 加一行基名即可。
 _load_backend_whitelist() {
   BACKEND_WHITELIST=()
-  local conf="${ORCHESTRA_CONF:-${PROJECT_ROOT}/.orchestra}/backend-whitelist.conf"
+  local conf="${ORCHESTRA_CONF:-$ORCH_WORKSPACE/.orchestra}/backend-whitelist.conf"
   [[ -f "$conf" ]] || return 0
   local line
   while read -r line; do
@@ -105,16 +110,16 @@ _load_backend_whitelist() {
 }
 
 # guard_send_target <resolved-session> — talk/tpush 共用前缀闸。
-#   入参传 resolve_target 解析后的 $RESOLVE_OUT（可能是 ${SERVICE_SESSION}:<window> 形式）。
+#   入参传 resolve_target 解析后的 $RESOLVE_OUT（可能是 $ORCH_SERVICE_SESSION:<window> 形式）。
 #   返回 0 放行 / 1 拒绝。放行时设全局 GUARD_REASON：
-#     prefix            本项目对话（^${SESSION_PREFIX}，含 ${SERVICE_SESSION}:butler 锚）
+#     prefix            本项目对话（^$ORCH_SESSION_PREFIX，含 $ORCH_SERVICE_SESSION:butler 锚）
 #     backend-whitelist 后端白名单豁免（调用方 audit log 标 backend-target 便于回查跨项目通信）
 #   拒绝时 GUARD_REASON=rejected（调用方据此打印 --force 提示 + 非 0 退出）。
 guard_send_target() {
   local sess="$1"
   GUARD_REASON=rejected
-  # 放行：${SESSION_PREFIX} 前缀（含 ${SERVICE_SESSION}:<window> 形式；butler 锚 resolve 后也命中）
-  if [[ "$sess" == ${SESSION_PREFIX}* ]]; then
+  # 放行：$ORCH_SESSION_PREFIX 前缀（含 $ORCH_SERVICE_SESSION:<window> 形式；butler 锚 resolve 后也命中）
+  if [[ "$sess" == "$ORCH_SESSION_PREFIX"* ]]; then
     GUARD_REASON=prefix
     return 0
   fi

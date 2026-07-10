@@ -2,20 +2,41 @@
 # sshfs-check — ad-hoc sshfs 健康检测 CLI（5-28 落地）
 #
 # 用法：
-#   sshfs-check                    检 ${PROJECT_ROOT}（默认）
+#   sshfs-check                    检 $ORCH_WORKSPACE（默认，被管工作区挂载点）
 #   sshfs-check /some/other/path   检任意挂载点
 #   sshfs-check -h | --help        usage
 #
 # 退出码：0 健康 / 1 unhealthy
 #
 # 实现在 scripts/sshfs_healthy.sh，本文件仅做 source + dispatch。
+#
+# ⚠️ inline_launcher 机制（见 install.sh）：本工具是「救活类」——挂载死时也要能跑，
+#    install.sh 用 inline_launcher 把本文件 + 被 source 的库全文 inline 进
+#    /usr/local/bin/sshfs-check 生成自包含部署副本（改源码后须重跑 install.sh）。
+#    inline 后本代码住 /usr/local/bin，`readlink -f "$0"` 自定位指 launcher 而非仓内
+#    scripts/ → 下方 env/lib 求值走双保险：ORCH_ROOT 已 export 则优先用之，否则回退
+#    脚本自定位（repo 内直跑 / exec-bash 薄壳两态自定位都正确）。
 
 set -e
+
+# ── runtime 参数点（双保险求值，inline_launcher 兼容，见顶部注释）──
+if [ -n "${ORCH_ROOT:-}" ] && [ -r "${ORCH_ROOT}/scripts/orchestra-env.sh" ]; then
+  # shellcheck disable=SC1091
+  . "${ORCH_ROOT}/scripts/orchestra-env.sh"
+else
+  _SELF_DIR="$(dirname "$(readlink -f "$0")")"
+  if [ -r "$_SELF_DIR/orchestra-env.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$_SELF_DIR/orchestra-env.sh"
+  fi
+fi
+# inline + env 都不可得（挂载死）时的兜底缺省：仍可对显式传入的 path 做检测
+: "${ORCH_WORKSPACE:=${ORCH_ROOT:-$PWD}}"
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   cat <<EOF
 用法：sshfs-check [path]
-  sshfs-check                    检 ${PROJECT_ROOT}（默认）
+  sshfs-check                    检 ${ORCH_WORKSPACE}（默认，被管工作区挂载点）
   sshfs-check /some/other/path   检任意挂载点
 
 退出码：0 = healthy / 1 = unhealthy
@@ -23,8 +44,16 @@ EOF
   exit 0
 fi
 
-source ${PROJECT_ROOT}/scripts/sshfs_healthy.sh
-path="${1:-${PROJECT_ROOT}}"
+# 库同样走双保险（inline_launcher 会把此 source 行替换为库全文）
+if [ -n "${ORCH_ROOT:-}" ] && [ -r "${ORCH_ROOT}/scripts/sshfs_healthy.sh" ]; then
+  # shellcheck disable=SC1091
+  source "${ORCH_ROOT}/scripts/sshfs_healthy.sh"
+else
+  # shellcheck disable=SC1091
+  source "$(dirname "$(readlink -f "$0")")/sshfs_healthy.sh"
+fi
+
+path="${1:-${ORCH_WORKSPACE}}"
 if sshfs_healthy "$path"; then
   echo "✅ $path healthy"
   exit 0

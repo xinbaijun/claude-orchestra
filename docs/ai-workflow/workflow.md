@@ -176,7 +176,9 @@ ${PROJECT_ROOT}/
 │       ├── catchup.md / 盘点.md           /catchup 命令的 3 步中场补漏
 │       └── daily.md / 日报.md             /daily 命令的 4 步日报
 │
+├── orchestra.local.conf                   每台部署差异参数（init.sh 生成，不入 git；样例 .example）
 ├── scripts/                               工具链源码（重装 → `bash scripts/install.sh` 一键恢复）
+│   ├── orchestra-env.sh                   统一参数点（脚本 runtime source 取参，根自定位 + conf override）
 │   ├── install.sh                         往 /usr/local/bin/ 装薄壳 launcher
 │   ├── tspawn                             一键 spawn worker
 │   ├── tpush                              push prompt 到现存 worker（权限框防呆）

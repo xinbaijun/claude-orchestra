@@ -16,38 +16,42 @@
 #   3. 其它（主线 / 独立任务 / 未知前缀）→ 根板（安全兜底 = 现状，无破坏）
 #
 # 配置化（脱敏 + 通用化的关键）：项目路由表外置到
-# `${ORCHESTRA_CONF:-${PROJECT_ROOT}/.orchestra}/projects.conf`，格式每行：
-#     <session基名 glob><TAB><board 相对 PROJECT_ROOT 路径>
+# `${ORCHESTRA_CONF:-$ORCH_WORKSPACE/.orchestra}/projects.conf`（工作区态），格式每行：
+#     <session基名 glob><TAB><board 相对 ORCH_WORKSPACE 路径>
 # **默认空 = 全留根板**（扁平单项目仓用不到 PB 路由，本文件留空即可）。
 # 加新 PB 项目 = 在 projects.conf 加一行；没加 → 落根板兜底，不会出错。
 #
-# 测试可覆盖：PROJECT_ROOT=<tmp> 重定向所有项目板根；BOARD=<tmp根板> 重定向根板；
+# 测试可覆盖：ORCH_WORKSPACE=<tmp> 重定向所有项目板根；BOARD=<tmp根板> 重定向根板；
 # ORCHESTRA_CONF=<tmp> 喂自定义 projects.conf。
 #
 # 用法（source 后调）：
-#   source ${PROJECT_ROOT}/scripts/board-route.sh
+#   source "$ORCH_ROOT/scripts/board-route.sh"   # 同目录兄弟库亦可 dirname ${BASH_SOURCE[0]} 姿势
 #   hist=$(board_route "$session")   # → 目标历史板绝对路径
 
 # 防重复 source
 [[ -n "${_BOARD_ROUTE_LIB_LOADED:-}" ]] && return 0 2>/dev/null
 _BOARD_ROUTE_LIB_LOADED=1
 
-# 依赖 board_basename（剥 -L<n>-F<n> / -watched 后缀）
+# 运行时参数（ORCH_WORKSPACE 等）单点求值
 # shellcheck source=/dev/null
-source ${PROJECT_ROOT}/scripts/board-name.sh 2>/dev/null || \
+source "$(dirname "${BASH_SOURCE[0]}")/orchestra-env.sh"
+
+# 依赖 board_basename（剥 -L<n>-F<n> / -watched 后缀）——同目录兄弟库
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/board-name.sh" 2>/dev/null || \
   board_basename() { printf '%s' "${1:-}" | sed -E 's/-watched$//; s/-L[0-9]+-F[0-9]+$//'; }
 
 # board_route <session> → stdout 目标历史板绝对路径
 board_route() {
   local base; base=$(board_basename "${1:-}")
-  local root="${PROJECT_ROOT}"
+  local root="$ORCH_WORKSPACE"
   local root_board="${BOARD:-$root/docs/ai-workflow/session_board.md}"
   # 1. *-PB 本身 → 根板（项目里程碑留根板醒目）
   case "$base" in
     *-PB) echo "$root_board"; return ;;
   esac
-  # 2. projects.conf 路由表（默认空文件 = 跳过，全落根板兜底）
-  local conf="${ORCHESTRA_CONF:-$root/.orchestra}/projects.conf"
+  # 2. projects.conf 路由表（默认空文件 = 跳过，全落根板兜底；conf 挂工作区态）
+  local conf="${ORCHESTRA_CONF:-$ORCH_WORKSPACE/.orchestra}/projects.conf"
   if [[ -f "$conf" ]]; then
     local glob path
     while IFS=$'\t' read -r glob path; do

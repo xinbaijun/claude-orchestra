@@ -43,10 +43,12 @@
 
 set -uo pipefail
 
-source ${PROJECT_ROOT}/scripts/butler-helpers.sh
+# 运行时参数单点求值（butler-helpers.sh 内部也会 source，幂等）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+source "$(dirname "$(readlink -f "$0")")/butler-helpers.sh"
 
-BOARD=${PROJECT_ROOT}/docs/ai-workflow/session_board.md
-NOTIFS=${PROJECT_ROOT}/docs/ai-workflow/notifications.md
+BOARD="$ORCH_WORKSPACE/docs/ai-workflow/session_board.md"
+NOTIFS="$ORCH_WORKSPACE/docs/ai-workflow/notifications.md"
 
 SESSION=""
 TASK=""
@@ -227,7 +229,7 @@ if (( NOTIFY == 1 )); then
 fi
 
 # ────────── talk butler 汇报 ──────────
-# 治：finalize 完 worker 还要手拼一跳 `talk ${BUTLER_SESSION} "🏁 <session>收工(<commit>): <summary>..."`
+# 治：finalize 完 worker 还要手拼一跳 `talk $ORCH_BUTLER_SESSION "🏁 <session>收工(<commit>): <summary>..."`
 # —— 文案与 --summary/--commit 高度重复且两处手拼会漂。--talk-butler 复用已有字段自动拼。
 # best-effort：talk 失败不阻塞（同 --notify 姿势）。
 if (( TALK_BUTLER == 1 )); then
@@ -244,11 +246,11 @@ if (( TALK_BUTLER == 1 )); then
     fi
     _tb_msg="${_tb_msg:0:290}"   # talk 单条 >300 字会提示改 tpush，预留余量截断
     if (( DRY_RUN == 1 )); then
-      echo "DRY talk ${BUTLER_SESSION}: $_tb_msg"
-    elif command -v talk >/dev/null 2>&1 && talk ${BUTLER_SESSION} "$_tb_msg" >/dev/null 2>&1; then
-      echo "✅ talk ${BUTLER_SESSION}: $_tb_msg"
+      echo "DRY talk ${ORCH_BUTLER_SESSION}: $_tb_msg"
+    elif command -v talk >/dev/null 2>&1 && talk "$ORCH_BUTLER_SESSION" "$_tb_msg" >/dev/null 2>&1; then
+      echo "✅ talk ${ORCH_BUTLER_SESSION}: $_tb_msg"
     else
-      echo "⚠️  talk ${BUTLER_SESSION} 失败（不致命，手动补：talk ${BUTLER_SESSION} \"$_tb_msg\"）" >&2
+      echo "⚠️  talk ${ORCH_BUTLER_SESSION} 失败（不致命，手动补：talk ${ORCH_BUTLER_SESSION} \"$_tb_msg\"）" >&2
     fi
   fi
 fi

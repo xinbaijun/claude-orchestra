@@ -15,7 +15,7 @@
 #   6. send `2` + Enter（reconnect 选项）→ 等 1.5s
 #   7. capture 看是否出 "Reconnecting" / "Connected" / 回 cc 主界面
 #
-# audit log $XHM_VAR/audit/mcp-reconnect.log
+# audit log $ORCH_VAR/audit/mcp-reconnect.log
 #
 # Exit codes:
 #   0  reconnect 已发出（菜单流程走完，是否真重连成功看 cc /mcp 状态）
@@ -26,13 +26,15 @@
 
 set -uo pipefail
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/audit" 2>/dev/null
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
+mkdir -p "$ORCH_VAR/audit" 2>/dev/null
 
 resolve_target() {
   local input="$1"
   case "$input" in
-    ${SERVICE_SESSION}|管家|butler) echo "${BUTLER_SESSION}"; return 0 ;;
+    "${ORCH_SERVICE_SESSION}"|管家|butler) echo "${ORCH_BUTLER_SESSION}"; return 0 ;;
   esac
   if [[ "$input" == *:* ]]; then
     echo "$input"; return 0
@@ -40,8 +42,8 @@ resolve_target() {
   if tmux has-session -t "$input" 2>/dev/null; then
     echo "$input"; return 0
   fi
-  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
-    echo "${SERVICE_SESSION}:$input"; return 0
+  if tmux list-windows -t "${ORCH_SERVICE_SESSION}" -F '#W' 2>/dev/null | grep -qx "$input"; then
+    echo "${ORCH_SERVICE_SESSION}:$input"; return 0
   fi
   echo "$input"; return 1
 }
@@ -53,13 +55,13 @@ if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
 
 例:
   mcp-reconnect chore-runner       重连 chore-runner 对话的 MCP
-  mcp-reconnect butler             重连管家对话的 MCP（自动锚 ${BUTLER_SESSION}）
-  mcp-reconnect ${SESSION_PREFIX}foo 2          选第 2 个 MCP（多 MCP 配置时用）
+  mcp-reconnect butler             重连管家对话的 MCP（自动锚 ${ORCH_BUTLER_SESSION}）
+  mcp-reconnect ${ORCH_SESSION_PREFIX}foo 2          选第 2 个 MCP（多 MCP 配置时用）
 
 防呆:
   - session 不存在 → exit 2
   - cc 正撞权限框 → exit 3（先 approve 再来）
-  - butler ambiguous → 锚 ${BUTLER_SESSION}
+  - butler ambiguous → 锚 ${ORCH_BUTLER_SESSION}
 EOF
   exit 1
 fi
@@ -73,7 +75,7 @@ if [[ ! "$IDX" =~ ^[1-9]$ ]]; then
 fi
 
 TARGET=$(resolve_target "$INPUT") || {
-  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
+  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
   exit 2
 }
 
@@ -87,7 +89,7 @@ fi
 CAP=$(tmux capture-pane -t "$CAP_TARGET" -p 2>/dev/null | tail -20)
 if echo "$CAP" | grep -qE 'Do you want to proceed\?|❯ 1\. Yes|❯ 2\. No'; then
   echo "❌ $TARGET 正撞权限框，先 approve <session> 再 mcp-reconnect" >&2
-  echo "$(date '+%F %T') mcp-reconnect $TARGET REJECT in-perm-frame" >> $XHM_VAR/audit/mcp-reconnect.log 2>/dev/null || true
+  echo "$(date '+%F %T') mcp-reconnect $TARGET REJECT in-perm-frame" >> "$ORCH_VAR/audit/mcp-reconnect.log" 2>/dev/null || true
   exit 3
 fi
 
@@ -101,7 +103,7 @@ sleep 1.2
 CAP_MENU=$(tmux capture-pane -t "$CAP_TARGET" -p 2>/dev/null | tail -25)
 if ! echo "$CAP_MENU" | grep -qiE 'MCP Server|connected|disconnected|failed'; then
   echo "⚠️ /mcp 菜单没出来（capture 末 25 行无 MCP 字样）；cc 可能 thinking / 输入框已有文字" >&2
-  echo "$(date '+%F %T') mcp-reconnect $TARGET FAIL no-menu" >> $XHM_VAR/audit/mcp-reconnect.log 2>/dev/null || true
+  echo "$(date '+%F %T') mcp-reconnect $TARGET FAIL no-menu" >> "$ORCH_VAR/audit/mcp-reconnect.log" 2>/dev/null || true
   exit 4
 fi
 
@@ -122,4 +124,4 @@ tmux send-keys -t "$TARGET" Enter
 sleep 1.5
 
 echo "✅ mcp-reconnect → $TARGET (idx=$IDX)；reconnect 已发出，cc /mcp 看最终状态"
-echo "$(date '+%F %T') mcp-reconnect $TARGET OK idx=$IDX" >> $XHM_VAR/audit/mcp-reconnect.log 2>/dev/null || true
+echo "$(date '+%F %T') mcp-reconnect $TARGET OK idx=$IDX" >> "$ORCH_VAR/audit/mcp-reconnect.log" 2>/dev/null || true

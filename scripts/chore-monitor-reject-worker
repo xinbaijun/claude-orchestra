@@ -13,7 +13,7 @@
 # 流程：
 #   1. tmux send-keys Escape 退框（避免 reject msg 被当 Bash command 误吃）
 #   2. sleep 0.5 等 cc UI 退框稳定
-#   3. 写 $XHM_VAR/chore-monitor/reject-<session-sanitized>-<HHMM>.md（reject 完整内容）
+#   3. 写 $ORCH_VAR/chore-monitor/reject-<session-sanitized>-<HHMM>.md（reject 完整内容）
 #   4. tpush <session> <reject-file> --force 推给 worker（worker 读 + 处理）
 #   5. chore-monitor-log 一条 REJECT 流水
 #   6. board-upsert frame=<HHMM>(拒绝)
@@ -22,11 +22,14 @@
 #   REJECTED   <session>   reject-file=<path>
 #   FAILED     <session>   <error-msg>
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
+mkdir -p "$ORCH_VAR/chore-monitor" 2>/dev/null
 if [[ $# -lt 3 ]]; then
   echo "用法: chore-monitor-reject-worker <session> <cmd-summary> <reason> [suggestion]" >&2
   exit 1
@@ -46,7 +49,7 @@ fi
 
 HHMM=$(date '+%H:%M')
 SESSION_SAFE=$(echo "$SESSION" | tr ':/' '__')
-REJECT_FILE="$XHM_VAR/chore-monitor/reject-${SESSION_SAFE}-${HHMM/:/}.md"
+REJECT_FILE="$ORCH_VAR/chore-monitor/reject-${SESSION_SAFE}-${HHMM/:/}.md"
 
 # Step 1: Escape 退框
 if ! tmux send-keys -t "$TMUX_TARGET" Escape 2>/dev/null; then
@@ -68,7 +71,7 @@ sleep 0.5
   echo ""
   echo "---"
   echo ""
-  echo "请改命令重试。如果你认为本命令确实必要 + 我误判 → 跑 \`echo '<理由>' >> $XHM_VAR/chore-monitor/appeal.log\` 申诉，下轮 /peek 我会读 + 重判 / 或 push 管家拍板。"
+  echo "请改命令重试。如果你认为本命令确实必要 + 我误判 → 跑 \`echo '<理由>' >> $ORCH_VAR/chore-monitor/appeal.log\` 申诉，下轮 /peek 我会读 + 重判 / 或 push 管家拍板。"
 } > "$REJECT_FILE"
 
 # Step 4: tpush --force（框已 Escape 退掉，但 force 兜底）
@@ -81,6 +84,6 @@ fi
 chore-monitor-log "🛑" "$SESSION" "撞框 \"${CMD_SUMMARY}\" REJECT (${REASON})" 2>/dev/null || true
 
 # Step 6: board upsert
-chore-monitor-board-upsert "$SESSION" "frame=${HHMM}(拒绝)" >/dev/null 2>&1 || true
+board-upsert "$SESSION" "frame=${HHMM}(拒绝)" >/dev/null 2>&1 || true
 
 echo "REJECTED	${SESSION}	reject-file=${REJECT_FILE}"

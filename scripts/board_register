@@ -10,5 +10,6 @@
 # 实现在 scripts/butler-helpers.sh，本文件仅做 source + dispatch。
 
 set -e
-source ${PROJECT_ROOT}/scripts/butler-helpers.sh
+# 参数经 butler-helpers.sh 内部 source orchestra-env.sh 运行时求值（薄壳不重复 source）
+source "$(dirname "$(readlink -f "$0")")/butler-helpers.sh"
 board_register "$@"

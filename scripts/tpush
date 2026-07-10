@@ -9,7 +9,7 @@
 #   tpush <session> <prompt-file>          # 默认带 Step 0 防呆 + 前缀闸
 #   tpush <session> <prompt-file> --force  # 跳过 Step 0 权限框检测 + 前缀闸（紧急 / 后端外部 case）
 #
-# 前缀闸：默认只放行 ^${SESSION_PREFIX} 项目对话 + 后端白名单（backend-whitelist.conf）；
+# 前缀闸：默认只放行 ^$ORCH_SESSION_PREFIX 项目对话 + 后端白名单（backend-whitelist.conf）；
 #   命中非白名单非本项目目标直接拒绝 exit 6。确认要发后端/外部 session 加 --force。
 #
 # Exit codes:
@@ -17,9 +17,12 @@
 #   1  prompt 文件不存在
 #   2  session 不存在
 #   3  目标在权限框等待批准
-#   6  前缀闸拒绝（target 非 ^${SESSION_PREFIX} 且不在后端白名单；加 --force 强发）
+#   6  前缀闸拒绝（target 非 ^$ORCH_SESSION_PREFIX 且不在后端白名单；加 --force 强发）
 
 set -euo pipefail
+
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 INPUT="${1:?用法: tpush <session> <prompt-file> [--force]}"
 PROMPT="${2:?用法: tpush <session> <prompt-file> [--force]}"
@@ -27,10 +30,8 @@ FORCE="${3:-}"
 
 # ── resolve_target + guard_send_target 共享 lib（治 daemon F 自适应降频致旧后缀名失效 +
 #    前缀闸防误发非本项目 session）。resolve_target 不 echo，结果走全局 RESOLVE_OUT。
-_RT_LIB="$(dirname "${BASH_SOURCE[0]}")/resolve-target.sh"
-[[ -f "$_RT_LIB" ]] || _RT_LIB=${PROJECT_ROOT}/scripts/resolve-target.sh
 # shellcheck source=/dev/null
-source "$_RT_LIB"
+source "$(dirname "$(readlink -f "$0")")/resolve-target.sh"
 
 if [[ ! -f "$PROMPT" ]]; then
   echo "❌ prompt 文件不存在: $PROMPT" >&2
@@ -38,12 +39,12 @@ if [[ ! -f "$PROMPT" ]]; then
 fi
 
 resolve_target "$INPUT" || {
-  echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
+  echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
   exit 2
 }
 SESSION="$RESOLVE_OUT"
 
-# 前缀闸：默认只放行 ^${SESSION_PREFIX} + 后端白名单，防手滑误发非项目对话污染别人输入框。
+# 前缀闸：默认只放行 ^$ORCH_SESSION_PREFIX + 后端白名单，防手滑误发非项目对话污染别人输入框。
 # 复用 --force（同时跳过本闸 + 下方 Step 0 权限框检测）；backend-target 命中记一行提示。
 GUARD_TAG=""
 if [[ "$FORCE" == "--force" ]]; then
@@ -62,7 +63,7 @@ if [[ "$FORCE" != "--force" ]]; then
   if echo "$tail" | grep -qE 'Do you want to proceed\?|Yes, and don.t ask again|Yes, allow all edits during this session|❯[[:space:]]+1\.[[:space:]]Yes|❯[[:space:]]+2\.[[:space:]]No'; then
     cat >&2 <<EOF
 ⚠️  $SESSION 正在权限框等待批准，push 不安全
-    原因：${CLI_CMD} 权限选择器会吃 paste / 把多行 markdown 误解析为按键，任务直接丢
+    原因：${ORCH_CLI_CMD} 权限选择器会吃 paste / 把多行 markdown 误解析为按键，任务直接丢
     选项：
       1. tmux attach -t $SESSION  → 批准权限 → 再 tpush
       2. tpush $INPUT $PROMPT --force（跳过检查，仅紧急 case）
@@ -73,7 +74,7 @@ fi
 
 tmux load-buffer "$PROMPT"
 tmux paste-buffer -t "$SESSION"
-sleep 0.5  # ${CLI_CMD} 消化 paste 后再 Enter 防时序 race（thinking 时 Enter 被吃掉 paste 留 buffer）
+sleep 0.5  # CLI 消化 paste 后再 Enter 防时序 race（thinking 时 Enter 被吃掉 paste 留 buffer）
 tmux send-keys -t "$SESSION" Enter
 
 echo "✅ pushed $(wc -l < "$PROMPT") 行 → $SESSION${GUARD_TAG}"

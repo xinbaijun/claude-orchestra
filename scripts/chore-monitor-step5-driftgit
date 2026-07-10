@@ -9,11 +9,15 @@
 # 行为：
 #   1. 从 notifications.md「通知流」段 grep 该 session 最近 10 条 entry
 #   2. 提取每条 commit hash（7 位短 hash 包反引号格式）
-#   3. ${GIT_WRAPPER} log --pretty='%s' -1 <hash> 拿主题
+#   3. ${ORCH_GIT_WRAPPER} log --pretty='%s' -1 <hash> 拿主题
 #   4. stdout 输出主题列表，每行一条；喂 cc LLM 判 drift
 #
 # 输出：stdout 0-10 行 commit 主题，最新在上
 # exit 0 统一（无 commit 也返 0 + 空 stdout）
+
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 set -uo pipefail
 
@@ -22,7 +26,7 @@ if [[ $# -lt 1 ]]; then
 fi
 
 SESS="$1"
-NOTIF=${PROJECT_ROOT}/docs/ai-workflow/notifications.md
+NOTIF=${ORCH_WORKSPACE}/docs/ai-workflow/notifications.md
 
 if [[ ! -f "$NOTIF" ]]; then
   exit 0
@@ -50,6 +54,6 @@ fi
 # 拿 commit 主题
 while IFS= read -r h; do
   [[ -z "$h" ]] && continue
-  subj=$(${GIT_WRAPPER} log --pretty='%s' -1 "$h" 2>/dev/null | head -1)
+  subj=$(${ORCH_GIT_WRAPPER} log --pretty='%s' -1 "$h" 2>/dev/null | head -1)
   [[ -n "$subj" ]] && echo "$subj"
 done <<< "$hashes"

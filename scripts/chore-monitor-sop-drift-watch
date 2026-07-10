@@ -22,13 +22,16 @@
 #   DRIFT-THROTTLED <target> last_restart_HH:MM
 #   DRIFT-DRYRUN   <target>  would-restart
 #
-# audit log：$XHM_VAR/audit/sop-drift-watch.log（仅 DRIFT 事件记，OK 不刷屏）
+# audit log：$ORCH_VAR/audit/sop-drift-watch.log（仅 DRIFT 事件记，OK 不刷屏）
+
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 set -uo pipefail
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-STATE="${SOP_DRIFT_STATE_FILE:-$XHM_VAR/sentinel/sop-drift.json}"
-AUDIT="$XHM_VAR/audit/sop-drift-watch.log"
+STATE="${SOP_DRIFT_STATE_FILE:-$ORCH_VAR/sentinel/sop-drift.json}"
+AUDIT="$ORCH_VAR/audit/sop-drift-watch.log"
 THROTTLE_SEC="${SOP_DRIFT_THROTTLE_SEC:-7200}"
 BLOCK_LINES=25   # round marker 后取多少行当 summary 块
 
@@ -36,12 +39,12 @@ DRY=0
 [[ "${1:-}" == "--dry-run" ]] && DRY=1
 
 # 找 monitor window（带 -L<n>-F<n> 后缀，动态解析不硬编码）
-win=$(tmux list-windows -t ${SERVICE_SESSION} -F '#{window_name}' 2>/dev/null | grep '^chore-monitor' | head -1)
+win=$(tmux list-windows -t ${ORCH_SERVICE_SESSION} -F '#{window_name}' 2>/dev/null | grep '^chore-monitor' | head -1)
 if [[ -z "$win" ]]; then
   echo "NO-WINDOW	chore-monitor	window-missing"
   exit 0
 fi
-target="${SERVICE_SESSION}:$win"
+target="${ORCH_SERVICE_SESSION}:$win"
 
 pane=$(tmux capture-pane -t "$target" -p -S -1500 2>/dev/null || true)
 if [[ -z "$pane" ]]; then

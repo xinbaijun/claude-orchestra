@@ -266,6 +266,7 @@ UI 框架有"按钮连点"问题的项目（Flutter / React Native 等），所�
 | `docs/ai-workflow/butler_decisions.md` | 管家决策 audit trail（append-only） |
 | `docs/ai-workflow/claude_changes.md` | 变更历史档（只写不读，`changes-append` 写入 + 超阈自动归档） |
 | `docs/ai-workflow/known_pitfalls.md` | 域特定坑点库（遇到诡异问题 grep 一下） |
+| `orchestra.local.conf` | 工具链参数（每台差异写这，脚本 runtime 读取；改参数不用重跑 init.sh，样例见 `.example`） |
 | `.claude/commands/done.md` | `/done` 命令的 8 步收尾 SOP |
 | `.claude/commands/butler.md` | `/butler` 命令的 5 段只读总结 SOP |
 | `.claude/commands/dispatch.md` | `/dispatch <task>` 派单 SOP（仅管家可用） |

@@ -14,7 +14,7 @@
 #
 # 每个函数都有：
 #   - race 防护（grep board 看有无重复 / dirty 状态检查）
-#   - 自带 commit（${GIT_WRAPPER} add-commit 单文件原子动词）
+#   - 自带 commit（$ORCH_GIT_WRAPPER add-commit 单文件原子动词）
 #   - 错误返回非 0，stderr 输出可读理由
 #
 # 设计约定：
@@ -24,15 +24,20 @@
 #
 # 入口脚本（/usr/local/bin/butler_commit 等）通过 source 本文件 + 调函数实现。
 
-BOARD=${PROJECT_ROOT}/docs/ai-workflow/session_board.md
-BUTLER=docs/ai-workflow/butler_decisions.md
-
-# 依赖：board_basename（基名 normalize）+ board_route（H2 收工历史分层）
+# 运行时参数（ORCH_WORKSPACE / ORCH_GIT_WRAPPER 等）——同目录 env 单点求值
 # shellcheck source=/dev/null
-source ${PROJECT_ROOT}/scripts/board-name.sh 2>/dev/null || \
+source "$(dirname "${BASH_SOURCE[0]}")/orchestra-env.sh"
+
+# 状态层路径统一绝对路径（不再隐含「cwd 在仓根」假设）
+BOARD="$ORCH_WORKSPACE/docs/ai-workflow/session_board.md"
+BUTLER="$ORCH_WORKSPACE/docs/ai-workflow/butler_decisions.md"
+
+# 依赖：board_basename（基名 normalize）+ board_route（H2 收工历史分层）——同目录兄弟库
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/board-name.sh" 2>/dev/null || \
   board_basename() { printf '%s' "${1:-}" | sed -E 's/-watched$//; s/-L[0-9]+-F[0-9]+$//'; }
 # shellcheck source=/dev/null
-source ${PROJECT_ROOT}/scripts/board-route.sh 2>/dev/null || \
+source "$(dirname "${BASH_SOURCE[0]}")/board-route.sh" 2>/dev/null || \
   board_route() { echo "$BOARD"; }
 
 # ========== 1. butler_commit ==========
@@ -41,11 +46,11 @@ source ${PROJECT_ROOT}/scripts/board-route.sh 2>/dev/null || \
 butler_commit() {
   local now
   now=$(date '+%H:%M')
-  if ! ${GIT_WRAPPER} status --porcelain "$BUTLER" 2>/dev/null | grep -qE '^.M|^M '; then
+  if ! "$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" status --porcelain "$BUTLER" 2>/dev/null | grep -qE '^.M|^M '; then
     echo "ℹ️  butler_decisions.md clean，跳过 commit"
     return 0
   fi
-  ${GIT_WRAPPER} add-commit "$BUTLER" -m "chore(butler): batch commit 决策（$now）"
+  "$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" add-commit "$BUTLER" -m "chore(butler): batch commit 决策（$now）"
 }
 
 # ========== 2. board_register ==========
@@ -106,7 +111,7 @@ board_register() {
     }
   ' "$BOARD" > "$tmp" && mv "$tmp" "$BOARD"
 
-  ${GIT_WRAPPER} add-commit "${BOARD#${PROJECT_ROOT}/}" -m "chore(board): $session 救活注册"
+  "$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" add-commit "${BOARD#"$ORCH_WORKSPACE"/}" -m "chore(board): $session 救活注册"
 }
 
 # ========== 3. board_refresh_timestamp ==========
@@ -144,7 +149,7 @@ board_refresh_timestamp() {
     { print }
   ' "$BOARD" > "$tmp" && mv "$tmp" "$BOARD"
 
-  ${GIT_WRAPPER} add-commit "${BOARD#${PROJECT_ROOT}/}" -m "chore(board): $session 时间戳刷新"
+  "$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" add-commit "${BOARD#"$ORCH_WORKSPACE"/}" -m "chore(board): $session 时间戳刷新"
 }
 
 # ========== 4. board_move_to_history ==========
@@ -210,15 +215,15 @@ board_move_to_history() {
   ' "$hist" > "$tmp" && mv "$tmp" "$hist"
 
   # commit：根板必带；路由到项目板时一并带（去重）
-  local files="${BOARD#${PROJECT_ROOT}/}"
-  [[ "$hist" != "$BOARD" ]] && files="$files ${hist#${PROJECT_ROOT}/}"
-  ${GIT_WRAPPER} add-commit $files -m "docs(board): $session 搬历史活跃段"
+  local files="${BOARD#"$ORCH_WORKSPACE"/}"
+  [[ "$hist" != "$BOARD" ]] && files="$files ${hist#"$ORCH_WORKSPACE"/}"
+  "$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" add-commit $files -m "docs(board): $session 搬历史活跃段"
 }
 
 # ========== 5. board_set_summary ==========
 # worker 刷新自己在 board 上 auto 栏「总结:"..."」字段（board-field-autofill）。
 # 替代 daemon 每 tick LLM 提炼：总结字段改由 worker 在初始化（目标）/ 收工（成果）自填。
-# 复用 chore-monitor-board-upsert summary=（sanitize 截 60 字 + auto 栏 merge 保其它字段）。
+# 复用 board-upsert summary=（sanitize 截 60 字 + auto 栏 merge 保其它字段）。
 # 用法：board_set_summary <session> "<一句话总结>"
 board_set_summary() {
   local session="$1"
@@ -228,10 +233,10 @@ board_set_summary() {
     return 1
   fi
   session=$(board_basename "$session")   # normalize 到基名（board 逻辑主键）
-  if ! command -v chore-monitor-board-upsert >/dev/null 2>&1; then
-    echo "❌ board_set_summary: chore-monitor-board-upsert 不可用" >&2
+  if ! command -v board-upsert >/dev/null 2>&1; then
+    echo "❌ board_set_summary: board-upsert 不可用" >&2
     return 1
   fi
-  # chore-monitor-board-upsert 自带 NOROW 兜底（不在活跃段 → 打印 NOROW exit 0，不报错）
-  chore-monitor-board-upsert "$session" summary="$summary"
+  # board-upsert 自带 NOROW 兜底（不在活跃段 → 打印 NOROW exit 0，不报错）
+  board-upsert "$session" summary="$summary"
 }

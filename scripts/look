@@ -10,7 +10,7 @@
 #
 # 防呆：
 #   - target 不存在 → fail-fast exit 2
-#   - butler ambiguous（${SERVICE_SESSION} / 管家 / butler）→ 显式 ${BUTLER_SESSION}
+#   - butler ambiguous（$ORCH_SERVICE_SESSION / 管家 / butler）→ 显式 $ORCH_BUTLER_SESSION
 #   - N 范围 [5, 500]；越界拒绝（防误传 -S -3000 拖慢）
 #
 # 跟 peek 的区别：
@@ -28,10 +28,13 @@
 
 set -uo pipefail
 
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 resolve_target() {
   local input="$1"
   case "$input" in
-    ${SERVICE_SESSION}|管家|butler) echo "${BUTLER_SESSION}"; return 0 ;;
+    "${ORCH_SERVICE_SESSION}"|管家|butler) echo "${ORCH_BUTLER_SESSION}"; return 0 ;;
   esac
   if [[ "$input" == *:* ]]; then
     echo "$input"
@@ -41,8 +44,8 @@ resolve_target() {
     echo "$input"
     return 0
   fi
-  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
-    echo "${SERVICE_SESSION}:$input"
+  if tmux list-windows -t "${ORCH_SERVICE_SESSION}" -F '#W' 2>/dev/null | grep -qx "$input"; then
+    echo "${ORCH_SERVICE_SESSION}:$input"
     return 0
   fi
   echo "$input"
@@ -56,9 +59,9 @@ if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
 
 例：
   look chore-runner               末 30 行
-  look ${SESSION_PREFIX}some-worker 50         末 50 行
+  look ${ORCH_SESSION_PREFIX}some-worker 50         末 50 行
   look butler                     管家末 30 行（自动 anchor :butler）
-  look ${SESSION_PREFIX}foo:1                  指定 window 1
+  look ${ORCH_SESSION_PREFIX}foo:1                  指定 window 1
 
 跟 peek 区别：
   peek <s>    — 全局 dashboard（capture + jsonl + drift + cc memory），重
@@ -78,7 +81,7 @@ fi
 
 # resolve
 TARGET=$(resolve_target "$INPUT") || {
-  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
+  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
   exit 2
 }
 

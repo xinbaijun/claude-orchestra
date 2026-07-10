@@ -4,7 +4,7 @@
 # 给 chore-monitor cc /monitor 用。比 peek 轻：只输出 monitor 工作流要的字段，
 # JSON 一次出，cc 拿到 jq 分发 Step 2/3/4/4.5。peek 留给管家，不动。
 #
-# 默认读 sentinel-daemon 写的 $XHM_VAR/sentinel/state.json
+# 默认读 sentinel-daemon 写的 $ORCH_VAR/sentinel/state.json
 # （daemon 后台 1Hz scrape 顺手 dump 状态），不再 cc 跑 /monitor 时重 scrape。
 # watchlist.json 已废，scrape fallback 删（旧路径靠 watchlist.json 不再可用）。
 # state.json stale / 缺 → 直接 emit 空 workers + source="stale"，监督端看到信号自己处理。
@@ -19,8 +19,8 @@
 #   HIST_KEEP_PER_SESSION=5       每 session 挂最近 N 个数据点到 workers[].history
 #
 # 数据源：
-#   $XHM_VAR/sentinel/state.json     — sentinel-daemon 写当下快照（in-place rewrite）
-#   $XHM_VAR/sentinel/history.jsonl  — sentinel-daemon append 时序（rotate 10MB）
+#   $ORCH_VAR/sentinel/state.json     — sentinel-daemon 写当下快照（in-place rewrite）
+#   $ORCH_VAR/sentinel/history.jsonl  — sentinel-daemon append 时序（rotate 10MB）
 #   scan_freq_advice             — 仍由 tick 算（纯函数 user_age_min → freq 建议）
 #
 # 输出：stdout 单行 JSON
@@ -37,13 +37,16 @@
 #     ]
 #   }
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/sentinel" "$XHM_VAR/chore-monitor" 2>/dev/null
-STATE=$XHM_VAR/sentinel/state.json
-HISTORY=$XHM_VAR/sentinel/history.jsonl
+mkdir -p "$ORCH_VAR/sentinel" "$ORCH_VAR/chore-monitor" 2>/dev/null
+STATE=$ORCH_VAR/sentinel/state.json
+HISTORY=$ORCH_VAR/sentinel/history.jsonl
 STATE_MAX_AGE=60        # state.json mtime 超 N 秒视为 stale，emit source="stale"
 HIST_LOOKBACK=${HIST_LOOKBACK:-200}            # tail 最近 N 行 history（覆盖大多 worker 5-30s freq × 5 min）
 HIST_KEEP_PER_SESSION=${HIST_KEEP_PER_SESSION:-5}  # 每 session 挂最近 N 个数据点

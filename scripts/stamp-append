@@ -9,7 +9,7 @@
 # 用法：
 #   stamp-append <file|butler> "<一句话内容>" [--status ⏳|✅|❌] [--type <emoji>] [--raw] [--dry-run]
 #
-#   <file|butler>   目标文件路径；字面量 `butler` = ${PROJECT_ROOT}/docs/ai-workflow/butler_decisions.md
+#   <file|butler>   目标文件路径；字面量 `butler` = $ORCH_WORKSPACE/docs/ai-workflow/butler_decisions.md
 #   默认拼装：      - <ts> | <status:-⏳> | <type:-📝> | <内容>   （butler/PB decisions 单条格式）
 #   --raw           内容不走四段拼装，只加时间戳：- <ts> | <内容>
 #   --dry-run       只打印将插入的行与位置，不写文件
@@ -21,11 +21,14 @@
 #   - 插入位置：段 header 后第一个 `- ` 条目之前（最新在上；header 后空行保留）
 #   - 防重：该段内已存在同内容（时间戳后的部分完全一致）→ 跳过并提示（误重跑防护）
 #   - 本工具只写文件不 commit：commit 由调用方按各自惯例落地（管家可用 butler_commit，
-#     worker 随下次 ${GIT_WRAPPER} commit 带上；「必须立即显式 commit」类护栏由调用方自己遵守）
+#     worker 随下次 $ORCH_GIT_WRAPPER commit 带上；「必须立即显式 commit」类护栏由调用方自己遵守）
 #
 # 输出：✅ stamp-append: <file> ← "- <ts> | ..." / ℹ️ 跳过（同内容已存在）/ ❌ <错误>
 
 set -uo pipefail
+
+# 运行时参数（ORCH_WORKSPACE 等）单点求值
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 FILE=""; CONTENT=""; STATUS="⏳"; TYPE="📝"; RAW=0; DRY=0
 POS=0
@@ -49,7 +52,7 @@ done
   echo "❌ 用法: stamp-append <file|butler> \"<内容>\" [--status ⏳|✅|❌] [--type <emoji>] [--raw] [--dry-run]" >&2
   exit 1
 }
-[[ "$FILE" == "butler" ]] && FILE="${PROJECT_ROOT}/docs/ai-workflow/butler_decisions.md"
+[[ "$FILE" == "butler" ]] && FILE="$ORCH_WORKSPACE/docs/ai-workflow/butler_decisions.md"
 [[ -f "$FILE" ]] || { echo "❌ 文件不存在: $FILE" >&2; exit 1; }
 
 # 段头定位（只认通知流/决策流；行号给 awk 用）

@@ -32,6 +32,9 @@
 
 set -uo pipefail
 
+# 运行时参数（ORCH_WORKSPACE / ORCH_SESSION_PREFIX 等）单点求值
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 SESSION=""
 NO_WRITE=0
 USER_RAW_FILE=""
@@ -50,7 +53,7 @@ done
 
 TASK="${1:-}"
 if [[ -z "$SESSION" ]]; then
-  echo "❌ 必须传 --session <name>（2-4 词 ASCII，tspawn 自动加 ${SESSION_PREFIX} 前缀）" >&2
+  echo "❌ 必须传 --session <name>（2-4 词 ASCII，tspawn 自动加 ${ORCH_SESSION_PREFIX} 前缀）" >&2
   echo "   用法: dispatch-prep-scout --session <name> \"<task description>\"" >&2
   exit 1
 fi
@@ -60,25 +63,25 @@ if [[ -z "$TASK" ]] || (( ${#TASK} < 5 )); then
 fi
 
 # session 名 sanity（2-4 词 ASCII / 含前缀也兼容）
-short_name="${SESSION#${SESSION_PREFIX}}"
+short_name="${SESSION#"$ORCH_SESSION_PREFIX"}"
 if ! [[ "$short_name" =~ ^[a-z][a-z0-9-]+$ ]]; then
   echo "❌ session 名非法（要小写 ASCII + 短横线，如 free-report-revamp）：$SESSION" >&2
   exit 1
 fi
 
 # tmux 重名 check（带前缀去查，跟 tspawn 实际行为一致）
-full_session="${SESSION_PREFIX}${short_name}"
+full_session="${ORCH_SESSION_PREFIX}${short_name}"
 if tmux has-session -t "$full_session" 2>/dev/null; then
   echo "❌ tmux session 已存在：$full_session（换名或 tmux kill-session -t $full_session）" >&2
   exit 2
 fi
 
-XHM=${PROJECT_ROOT}
-RESUME=$XHM/docs/ai-workflow/resume_here.md
-PENDING_Q=$XHM/docs/ai-workflow/pending_questions.md
-PENDING_T=$XHM/docs/ai-workflow/pending_tests.md
-BOARD=$XHM/docs/ai-workflow/session_board.md
-PROMPT_FILE=$XHM/.prompts/${short_name}.md
+WS="$ORCH_WORKSPACE"
+RESUME=$WS/docs/ai-workflow/resume_here.md
+PENDING_Q=$WS/docs/ai-workflow/pending_questions.md
+PENDING_T=$WS/docs/ai-workflow/pending_tests.md
+BOARD=$WS/docs/ai-workflow/session_board.md
+PROMPT_FILE=$WS/.prompts/${short_name}.md
 
 # 抽 task 关键词（按字符分段 + 长度过滤，去停用词）
 keywords=$(echo "$TASK" | grep -oE '[a-zA-Z_/][a-zA-Z0-9_/.-]{2,}|[一-龥]{2,}' | sort -u)
@@ -187,7 +190,7 @@ fi
 
 # ────────── 写 prompt 骨架（刚性 4 段）──────────
 if (( NO_WRITE == 0 )); then
-  mkdir -p "$XHM/.prompts"
+  mkdir -p "$WS/.prompts"
 
   # 段 1 默认 stub；--user-raw 提供文件时灌入实际原话
   user_raw_stub="<TODO chore-runner 把 brief 里「任务（用户原话 verbatim）」段一字不改粘贴到这里；多句保留多句>"
@@ -199,7 +202,7 @@ if (( NO_WRITE == 0 )); then
   # ⚠️ 项目特定：以下文案是 demo 项目的约定（接口数据隔离 / figma-mcp / 真机桥接等），
   #    换项目时按自己的工程约定改。
   flag_notes=""
-  (( FLAG_CROSS_REPO == 1 )) && flag_notes+=$'\n- ⚠️ 跨 repo（本仓之外）：本 repo 不会有 commit → 触发不了自动 board upsert，milestone 时手动 `'"${GIT_WRAPPER}"' add-commit docs/ai-workflow/session_board.md -m "chore(board): <session> milestone"`'
+  (( FLAG_CROSS_REPO == 1 )) && flag_notes+=$'\n- ⚠️ 跨 repo（本仓之外）：本 repo 不会有 commit → 触发不了自动 board upsert，milestone 时手动 `'"${ORCH_GIT_WRAPPER}"' add-commit docs/ai-workflow/session_board.md -m "chore(board): <session> milestone"`'
   (( FLAG_API == 1 )) && flag_notes+=$'\n- ⚠️ 接口：注意成功码 / 鉴权头 / 数据源隔离约定（项目特定，详见项目 CLAUDE.md 接口段）'
   (( FLAG_FIGMA == 1 )) && flag_notes+=$'\n- ⚠️ Figma / 视觉型：管家要找用户拿 Figma node-id；用 figma-mcp，不用 Python / Node 解析；**必走** Phase 1 scout → Phase 2 propose → Phase 3 用户确认 → Phase 4 implement'
   (( FLAG_DEVICE == 1 )) && flag_notes+=$'\n- ⚠️ 真机 / 设备：当场没法测 → 改完登记 `docs/ai-workflow/pending_tests.md`（项目特定的真机桥接 / 编译验证手段见项目 CLAUDE.md）'
@@ -251,7 +254,7 @@ EOF
   echo "✅ prompt 4 段骨架已写：$PROMPT_FILE"
   echo "   chore-runner 下一步："
   echo "     1. Edit 填段 1（用户原话 verbatim，从 brief 复制）/ 段 2（补全文件路径）/ 段 3（事实描述）/ 段 4（任务方向候选）"
-  echo "     2. \`tpush ${BUTLER_SESSION}\` 4 行摘要回报（详 /派单 SOP Step 4.3）"
+  echo "     2. \`tpush ${ORCH_BUTLER_SESSION}\` 4 行摘要回报（详 /派单 SOP Step 4.3）"
   echo "   管家收到摘要后做 Step 4.4 段内修正 → Step 6 \`tspawn --task \"<task>\" ${short_name} $PROMPT_FILE\`"
 else
   echo "ℹ️  --no-write 模式：未写 prompt 文件，仅输出摸排报告"

@@ -23,7 +23,7 @@
 **chore-monitor 是观察者 + 记录员，不背 commit 责任。**
 
 - ✅ **可以做**：Edit `session_board.md` 工作树（脚本 upsert 备注列 / 状态列）
-- ✅ **可以做**：写自己的 state 文件（`$XHM_VAR/chore-monitor/*.json` 节流 state）
+- ✅ **可以做**：写自己的 state 文件（`$ORCH_VAR/chore-monitor/*.json` 节流 state）
 - ✅ **可以做**：`chore-monitor-notify-butler` 推例外通知给管家
 - ✅ **可以做**：`tmux send-keys` 自动批 worker 撞框（经路由判决）
 - ❌ **永远不 do**：调 `${GIT_WRAPPER} commit` / 任何持久化到 git 的动作
@@ -53,13 +53,13 @@
 | 脚本 | 干啥 |
 |---|---|
 | `chore-monitor-tick` | 一次拿全 worker 状态 JSON（读 daemon state.json，省重 scrape） |
-| `chore-monitor-board-sweep` | 板态维护件套（完工 ⚪ kill / stale 崩溃搬历史 / 时间戳漂移修 / 改名同步） |
+| `board-sweep` | 板态维护件套（完工 ⚪ kill / stale 崩溃搬历史 / 时间戳漂移修 / 改名同步） |
 | `chore-monitor-doc-archive-sweep` | 状态文档闭项段按尺寸归档 |
-| `chore-monitor-board-upsert` | upsert board 单行备注列 / 状态列（Edit-only 不 commit） |
+| `board-upsert` | upsert board 单行备注列 / 状态列（Edit-only 不 commit） |
 | `chore-monitor-drift-check` | 任务漂移判定（只读 board recent5 历史队列，candidate 喂 LLM 判） |
 | `chore-monitor-mcp-classify` | MCP failed 检测 + mute 判断 |
 | `chore-monitor-route` | 撞框路由判决（trust × verdict → action） |
-| `chore-monitor-classify-cmd` | 撞框命令 safe/danger 分类（数据源 data/safe-cmd-rules.json） |
+| `classify-cmd` | 撞框命令 safe/danger 分类（数据源 data/safe-cmd-rules.json） |
 | `chore-monitor-auto-approve` | 自动批一条龙（pre-verify + send-keys + log + board upsert） |
 | `chore-monitor-reject-worker` | 拒绝 worker 撞框 + tpush 沟通改命令 |
 | `chore-monitor-notify-butler` | 推例外通知给管家（含 type 节流） |
@@ -88,7 +88,7 @@ chore-monitor-tick
 ### Step 2.5 — board sweep（板态维护件套）
 
 ```bash
-chore-monitor-board-sweep
+board-sweep
 ```
 
 一行扫 board 活跃段，三类机械活全脚本化：完工 ⚪ + idle>30min → 自动 kill；非 ⚪ + tmux 死 → 搬历史；时间戳漂移 → 修正。`--dry-run` 可预览。服务 session 黑名单保护，不误杀。
@@ -111,7 +111,7 @@ chore-monitor-doc-archive-sweep
 
 1. 默认把 commit / user_age / scan_freq / token 等写进 board 备注列 auto 栏：
    ```bash
-   chore-monitor-board-upsert <session> commit=<hash>@<HH:MM> user_age=<N>m ...
+   board-upsert <session> commit=<hash>@<HH:MM> user_age=<N>m ...
    ```
    ⚠️ 只动备注列 auto 栏 + 状态列，**永不碰第 2 列「当前任务」**（worker 专属）。
 2. MCP failed 检测：
@@ -144,7 +144,7 @@ chore-monitor-drift-check <session> "<task 概述>"
 
 ```bash
 # ② 落 board（备注列 auto 栏）
-chore-monitor-board-upsert <session> task_q="<task>" summary="<一句话历程>"
+board-upsert <session> task_q="<task>" summary="<一句话历程>"
 # task_q → recent5=[...] 滚 5（head 去重）；summary → 总结:"..." 覆盖式
 ```
 

@@ -10,7 +10,7 @@
 #   ~/.claude/sessions/<pid>.json。worker 跑 Bash 工具时进程树形如
 #   cc → bash -c → 本脚本，从 $PPID 往上回溯到 cmdline 含 claude 的进程
 #   即 cc pid，读 sessions/<cc-pid>.json 拿 sessionId（jsonl 文件位置：
-#   ${JSONL_DIR}/<sessionId>.jsonl）。
+#   $ORCH_JSONL_DIR/<sessionId>.jsonl）。
 #
 # Exit codes:
 #   0  成功
@@ -19,6 +19,9 @@
 #   3  JSON 里 sessionId 字段为空 / 解析失败
 
 set -euo pipefail
+
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
 # 从 $PPID 往上回溯找 cmdline 含 claude 的进程（最多爬 8 层防死循环）
 pid="$PPID"

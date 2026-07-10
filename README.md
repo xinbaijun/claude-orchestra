@@ -107,7 +107,7 @@
 
 源项目跑到一定规模后**取消了两个常驻 service worker**，改成：
 
-- **纯机械 board 维护**（完工 ⚪ 自动 kill / stale 搬历史 / 时间戳漂移修正 / 板漂自愈）由 daemon 周期脚本（`chore-monitor-board-sweep` / `chore-monitor-board-drift-auto-fix`）接管，全程无 LLM
+- **纯机械 board 维护**（完工 ⚪ 自动 kill / stale 搬历史 / 时间戳漂移修正 / 板漂自愈）由 daemon 周期脚本（`board-sweep` / `board-drift-fix`）接管，全程无 LLM
 - **撞框处理** 由 sentinel daemon 直接做（safe 清单自批 / 不安全直接 PUSH-BUTLER，见 Pattern 6），不再经一个常驻 monitor cc 中转
 - **真要委托小活** 时，管家**写一份薄 brief 直接 `tspawn` 一个 fresh L0 一次性 worker**（小活自起草自执行），干完即 kill，不留常驻
 
@@ -244,7 +244,7 @@ bash scripts/install.sh
 | 问题 | 默认 | 说明 |
 |---|---|---|
 | `PROJECT_NAME` | `my-project` | kebab-case，写进 CLAUDE.md 顶部 |
-| `PROJECT_ROOT` | 当前目录 | 项目根绝对路径 |
+| 工作区根（`ORCH_WORKSPACE`） | 本仓根 | 状态层/worker cwd 在哪；单仓形态就是仓根 |
 | `BUTLER_SESSION` | `manager` | 管家 tmux session 名 |
 | `CLI_CMD` | `claude` | Claude Code CLI 命令名 |
 | `GIT_WRAPPER` | `git` | git 命令名，可填 wrapper |
@@ -253,7 +253,13 @@ bash scripts/install.sh
 
 `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` 静默从你的 `git config` 派生（不额外问），给「自由定制」段自写 git wrapper 时引用。
 
-填完会自动 sed 替换模板里的 placeholder（含 `.orchestra/*.conf` 注释里的占位），跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`，生成最小 `.claude/settings.local.json`。
+**参数怎么进系统（2026-07 起两层结构，runtime 参数化）**：
+
+- **脚本层零 sed**：全部 `scripts/*` 开头 `source scripts/orchestra-env.sh` 运行时取参——env.sh 用自身位置定位仓根（`ORCH_ROOT`），读仓根 `orchestra.local.conf`（init.sh 生成，**不入 git**），其余参数 `${VAR:-默认}`。**改参数直接编辑 conf，不用重跑 init；升级 `git pull` 即可，脚本文本从不被本地改写、永远 fast-forward**。全参数注释样例见 `orchestra.local.conf.example`
+- **文档层仍 sed 实例化**：`CLAUDE.md.template`、`.claude/commands/*.md`、`docs/**/*.md`、`.prompts-templates/`、`.orchestra/*.conf` 注释是给 Claude/人读的文本，init.sh 把占位符替换成实值（装机时快照；后来在 conf 改参数，文档示例不会自动跟）
+- **两根语义**：`ORCH_ROOT` = 工具链仓根（脚本 / `var/` 运行态）；`ORCH_WORKSPACE` = 被管项目工作区（状态层 `docs/ai-workflow/`、`.prompts/`、worker cwd），**缺省同根**。单仓形态不用管；把工具链装成独立"编队仓"管别的项目仓时，conf 改一行 `ORCH_WORKSPACE=` 即两根分离（源项目现役形态）
+
+init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`（exec 转发薄壳，天然兼容 runtime 自定位），生成最小 `.claude/settings.local.json`。
 
 **进阶配置文件 `.orchestra/`（默认空，扁平单项目仓不用碰）**：
 
@@ -312,14 +318,14 @@ bash scripts/install.sh
 
 ---
 
-## 番外：源项目 2026-07 架构演进（叙事回流，实体未迁）
+## 番外：源项目 2026-07 架构演进
 
-源项目规模长到 8 个项目仓并行后做了一轮架构升级。模板保持"单仓起步"形态不跟进实体，但 pattern 值得知道（长大了再抄）：
+源项目规模长到 8 个项目仓并行后做了一轮架构升级。其中 **runtime 参数化已实体迁入本模板**（见 init.sh 段「两层结构」），其余保持"单仓起步"形态、pattern 叙事回流（长大了再抄）：
 
 - **管家系统拆独立仓 + 项目仓平铺**：工作流基建（scripts/ + 状态层 + 规则）从业务 monorepo 独立成一个"编队仓"，被管项目仓平铺在它下面、各自是独立 git 仓。编队仓 clone 即运行位置，改动即 commit 即 push，随时保持真实系统最新完整态——本模板 repo 本身就是这个形态的脱敏镜像。
 - **状态层两层拆分**：编队仓根 `ai-workflow/` = 公共层（基建/运维/跨项目条目）；`ai-workflow/<仓名>/` = 项目层（该项目的 resume/pending/decisions/板/changes）。项目仓内放一个 symlink 视图指回真身，cwd 在哪都能就近读写。会话开局按"公共层 + 自己项目层"各读一份。
 - **CLAUDE.md 参考层瘦身**：规则正文 600+ 行 → ~215 行，工具全表/daemon 档位表/机制细节沉 `docs/reference/`，新会话不默认读、需要时 grep。开局上下文负担省 2/3（见 CLAUDE.md.template「参考层范式」段）。
-- **运行时参数化取代装机 sed**：编队仓工具链收敛到一个 `env.sh` 统一参数点（根路径自定位 + 每台差异写根下 `local.conf` 不入 git + 全参数 `${VAR:-默认}` 可 override），部署新机 = clone + install，零 sed 重放。本模板的 init.sh sed 替换是"装机一次性"姿势，适合单项目起步；多机/多实例形态建议演进到 runtime 参数化。
+- **运行时参数化取代装机 sed**（✅ 本模板已迁入）：工具链收敛到一个 `orchestra-env.sh` 统一参数点（根路径自定位 + 每台差异写根下 `orchestra.local.conf` 不入 git + 全参数 `${VAR:-默认}` 可 override），部署新机 = clone + init + install，零 sed 重放；`ORCH_ROOT` / `ORCH_WORKSPACE` 两根分离支持"编队仓管别的项目仓"形态。文档层保留 sed 实例化。
 - **git 纪律脚本化**：自写 git wrapper（见「自由定制」段 pattern 清单）+ commit 后 auto-push + 工作流元数据 piggyback（board/notifications 等 Edit-only 不单独 commit，搭下次业务 commit 自动 sweep 带走，附 trailer 记录归属）。
 
 ---

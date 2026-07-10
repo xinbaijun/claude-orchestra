@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# orchestra-env.sh — 工具链统一参数点（runtime 参数化，2026-07 从装机 sed 体系迁入）
+#
+# 设计（源项目同款三层求值）：
+# - ORCH_ROOT 自定位：本文件住 $ORCH_ROOT/scripts/，父目录即根（基建在哪）——clone 到哪都对，零配置
+# - ORCH_WORKSPACE：被管项目工作区根（docs/ai-workflow 状态层 / .prompts / worker cwd 在哪）。
+#   缺省 = $ORCH_ROOT（单仓形态同根零配置）；把工具链装在独立"编队仓"管别的项目仓时，
+#   在 local.conf 里把 WORKSPACE 指过去——两根分离
+# - 求值顺序：ORCH_ROOT 自定位 → orchestra.local.conf override → 其余全部 ${VAR:-默认}。
+#   派生变量（JSONL_DIR / SERVICE_SESSION）必须在 override 之后算，否则 conf 改了
+#   WORKSPACE/PREFIX 派生值还是旧的
+# - 所有参数 env 先行（外部 export 优先于默认值）；orchestra.local.conf 不入 git（.gitignore 已排），
+#   每台机器/每个实例差异只写它，脚本文本永远不改——升级 = git pull 即可
+# - ⚠️ 尾部条件一律 if 形式不能 `&&` 短路（set -e 的消费方 source 本文件会当场死，源项目实证回归）
+#
+# 分类速记：基建态挂 ORCH_ROOT（scripts/var/pidfile/audit log）；
+#           工作区态挂 ORCH_WORKSPACE（docs/ai-workflow 状态层/.prompts/WORKDIR/jsonl）
+
+# ── 根路径（自定位，唯一不吃 local.conf override 的参数）──────────
+_ORCH_ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORCH_ROOT="${ORCH_ROOT:-$(dirname "$_ORCH_ENV_DIR")}"
+
+# ── 每台部署 override（不入 git；新机/多实例/实验在此改参数）──────
+# shellcheck disable=SC1091
+if [ -f "$ORCH_ROOT/orchestra.local.conf" ]; then
+  . "$ORCH_ROOT/orchestra.local.conf"
+fi
+
+# ── 被管工作区根（两根分离核心参数；单仓形态 = 同根）───────────────
+ORCH_WORKSPACE="${ORCH_WORKSPACE:-$ORCH_ROOT}"
+
+# 基建运行态（sentinel pidfile/state/log、audit log、tmp）
+ORCH_VAR="${ORCH_VAR:-$ORCH_ROOT/var}"
+
+# ── 项目身份 / namespace（同宿主多实例共存的隔离面）────────────────
+ORCH_PROJECT_NAME="${ORCH_PROJECT_NAME:-my-project}"
+ORCH_SESSION_PREFIX="${ORCH_SESSION_PREFIX:-${ORCH_PROJECT_NAME}-}"
+ORCH_BUTLER_SESSION="${ORCH_BUTLER_SESSION:-manager}"
+ORCH_SERVICE_SESSION="${ORCH_SERVICE_SESSION:-${ORCH_SESSION_PREFIX}services}"
+
+# ── CLI / git ──────────────────────────────────────────────────────
+ORCH_CLI_CMD="${ORCH_CLI_CMD:-claude}"
+ORCH_GIT_WRAPPER="${ORCH_GIT_WRAPPER:-git}"
+
+# ── cc jsonl 项目目录（cc 键编码规则：cwd 非字母数字字符全部替换为 -；
+#    worker cwd = 工作区 → 从 WORKSPACE 派生）────────────────────────
+ORCH_JSONL_DIR="${ORCH_JSONL_DIR:-$HOME/.claude/projects/${ORCH_WORKSPACE//[^a-zA-Z0-9]/-}}"
+
+# ── REST API 测试 wrapper（opt-in，不用不配）──────────────────────
+ORCH_API_HOST="${ORCH_API_HOST:-}"
+ORCH_API_PREFIX="${ORCH_API_PREFIX:-/v3}"
+ORCH_TEST_ACCOUNT="${ORCH_TEST_ACCOUNT:-}"
+
+# ── launcher 安装目录 ──────────────────────────────────────────────
+ORCH_BIN_DIR="${ORCH_BIN_DIR:-/usr/local/bin}"

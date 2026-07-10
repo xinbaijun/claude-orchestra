@@ -20,14 +20,17 @@
 #                                             （想先 review/改 prompt 再自己 tspawn 时用）
 #
 # 派单权限：本脚本不自己做来源检验——内部调 tspawn，由 tspawn 的「派单来源检验」统一把关
-#   （PB 调 → 放行本命名空间内 ${SESSION_PREFIX}<project>-handoff；普通 worker 调 → tspawn 拒）。
+#   （PB 调 → 放行本命名空间内 $ORCH_SESSION_PREFIX<project>-handoff；普通 worker 调 → tspawn 拒）。
 #
 # 下游依赖：「PB 阶段收工 SOP」（/项目收工）第 2 步「刷新 handoff」引用本命令。命令名 + 入参形态须稳。
 
 set -euo pipefail
 
-REPO=${PROJECT_ROOT}
-TEMPLATE="$REPO/scripts/.prompts-templates/pb-handoff.md"
+# 运行时参数单点求值：REPO（decisions / .prompts / 输出文档）= 工作区态挂 ORCH_WORKSPACE；
+# 罐头 prompt 模板 = 基建态挂 ORCH_ROOT
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+REPO="$ORCH_WORKSPACE"
+TEMPLATE="$ORCH_ROOT/scripts/.prompts-templates/pb-handoff.md"
 
 PROMPT_ONLY=0
 while [[ "${1:-}" == --* ]]; do
@@ -46,7 +49,7 @@ JSONL_ARG="${2:-}"
 # 派生路径（约定俗成，跟 CLAUDE.md「文档目录约定」对齐）
 DECISIONS="docs/ai-workflow/${PROJECT}-decisions.md"
 OUTPUT="${PROJECT}/docs/${PROJECT}-PB-handoff.md"
-SESSION="${SESSION_PREFIX}${PROJECT}-handoff"
+SESSION="${ORCH_SESSION_PREFIX}${PROJECT}-handoff"
 # 生成的 prompt 用 gen-pb-handoff- 前缀命名，跟手写原型区分，避免覆盖。
 PROMPTS_DIR="$REPO/.prompts"
 mkdir -p "$PROMPTS_DIR" 2>/dev/null || true
@@ -64,11 +67,11 @@ if [[ -n "$JSONL_ARG" ]]; then
   if [[ "$JSONL_ARG" == /* ]]; then
     PB_JSONL="$JSONL_ARG"                  # 完整路径
   else
-    PB_JSONL="${JSONL_DIR}/${JSONL_ARG}.jsonl"   # uuid
+    PB_JSONL="${ORCH_JSONL_DIR}/${JSONL_ARG}.jsonl"   # uuid
   fi
   echo "ℹ️ 用入参 PB jsonl：$PB_JSONL"
 elif command -v myjsonl >/dev/null 2>&1 && uuid=$(myjsonl 2>/dev/null) && [[ -n "$uuid" ]]; then
-  PB_JSONL="${JSONL_DIR}/${uuid}.jsonl"
+  PB_JSONL="${ORCH_JSONL_DIR}/${uuid}.jsonl"
   echo "ℹ️ 自动反查 PB jsonl（myjsonl）：$PB_JSONL"
 else
   echo "⚠️ 未能自动反查 PB jsonl（不在 cc / myjsonl 失败）→ worker 将只读 decisions+报告" >&2
@@ -100,7 +103,7 @@ fi
 
 # ── 直接 tspawn 派 L0 worker（无人值守自动批权限框跑完）─────────────────────
 # L0：handoff worker 纯读+写一份文档低风险，对齐 PB 派单默认 L0。
-# tspawn 来源检验：PB 调 → 放行 ${SESSION_PREFIX}<project>-* 命名空间内目标；非 PB 调 → 拒
+# tspawn 来源检验：PB 调 → 放行 $ORCH_SESSION_PREFIX<project>-* 命名空间内目标；非 PB 调 → 拒
 echo "🚀 tspawn 派 L0 worker $SESSION 去生成交接文档……"
 exec tspawn --trust L0 \
   --task "生成 ${PROJECT} PB 交接文档（读 decisions+报告+PB jsonl 合成 8 段）" \

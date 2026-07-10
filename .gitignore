@@ -2,6 +2,14 @@
 .claude/settings.local.json
 .claude/MEMORY.md
 
+# 每台部署参数 override（scripts/orchestra-env.sh 运行时读取；init.sh 生成，
+# 样例见 orchestra.local.conf.example）
+orchestra.local.conf
+orchestra.local.conf.bak
+
+# 基建运行态（sentinel pidfile / state / log、audit log、tmp）
+var/
+
 # 派单 prompt 缓存（worker 用完即弃 / 个人调试产物）
 .prompts/
 

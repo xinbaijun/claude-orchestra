@@ -19,7 +19,7 @@
 #   sentinel status                                       # 看 keeper + daemon 双 PID + uptime + entries
 #
 #   sentinel register <name> <L0|L1|L2> [F<n>]           # rename tmux 名加 suffix → daemon 自动 discover
-#                                                        # name = 独立 session 名 or ${SERVICE_SESSION} 内 window 名
+#                                                        # name = 独立 session 名 or ${ORCH_SERVICE_SESSION} 内 window 名
 #                                                        # 默认 tier：L0→F0 / L1|L2→F1
 #                                                        # 兼容映射：旧 target（blanket-yes/self-autobatch/chore-monitor/manager）仍接受 + 旧 L1/L2/L3 trust 自动转 L0/L1/L2
 #   sentinel unregister <name>                           # 反向剥 suffix → daemon 下次 discover 不到自动停监督
@@ -28,7 +28,7 @@
 #   sentinel trust-level <name>                          # 查 name 的 trust（无后缀返 L2 默认 + exit 0）
 #   sentinel list                                        # 列 discover_workers 输出
 #
-#   sentinel log [N]                                     # tail -N $XHM_VAR/sentinel/daemon.log（默认 20）
+#   sentinel log [N]                                     # tail -N $ORCH_VAR/sentinel/daemon.log（默认 20）
 #   sentinel events                                      # 列出最近 handled 撞框（events.json）
 #
 # Exit codes:
@@ -37,16 +37,19 @@
 #   2  daemon 状态异常（start 失败 / stop 时不在跑）
 #   3  rename 失败 / 找不到 tmux 名
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/sentinel" "$XHM_VAR/tmp" 2>/dev/null
-EVENTS=$XHM_VAR/sentinel/events.json
-LOG=$XHM_VAR/sentinel/daemon.log
+mkdir -p "$ORCH_VAR/sentinel" "$ORCH_VAR/tmp" 2>/dev/null
+EVENTS=$ORCH_VAR/sentinel/events.json
+LOG=$ORCH_VAR/sentinel/daemon.log
 PIDFILE=/var/run/sentinel-daemon.pid
-DAEMON=${PROJECT_ROOT}/scripts/sentinel-daemon
-KEEPER=${PROJECT_ROOT}/scripts/sentinel-daemon-keeper
+DAEMON=${ORCH_ROOT}/scripts/sentinel-daemon
+KEEPER=${ORCH_ROOT}/scripts/sentinel-daemon-keeper
 KEEPER_PIDFILE=/var/run/sentinel-keeper.pid
 STOP_FLAG=/var/run/sentinel.stop
 
@@ -96,11 +99,11 @@ parse_suffix() {
   return 1
 }
 
-# ── helper：找 name 在哪（独立 session / ${SERVICE_SESSION} window / 不存在）──
+# ── helper：找 name 在哪（独立 session / ${ORCH_SERVICE_SESSION} window / 不存在）──
 locate_tmux_name() {
   local name="$1"
-  if tmux has-session -t ${SERVICE_SESSION} 2>/dev/null \
-     && tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$name"; then
+  if tmux has-session -t ${ORCH_SERVICE_SESSION} 2>/dev/null \
+     && tmux list-windows -t ${ORCH_SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$name"; then
     echo "window $name"
     return 0
   fi
@@ -118,7 +121,7 @@ rename_tmux() {
   local loc
   loc=$(locate_tmux_name "$old")
   if [[ -z "$loc" ]]; then
-    echo "❌ 找不到 tmux 名: $old（既不是独立 session 也不是 ${SERVICE_SESSION} window）" >&2
+    echo "❌ 找不到 tmux 名: $old（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION} window）" >&2
     return 3
   fi
   case "$loc" in
@@ -126,7 +129,7 @@ rename_tmux() {
       tmux rename-session -t "$old" "$new" 2>&1 || return 3
       ;;
     "window "*)
-      tmux rename-window -t "${SERVICE_SESSION}:$old" "$new" 2>&1 || return 3
+      tmux rename-window -t "${ORCH_SERVICE_SESSION}:$old" "$new" 2>&1 || return 3
       ;;
   esac
 }
@@ -159,8 +162,8 @@ find_actual_name() {
     echo "$m"
     return 0
   fi
-  if tmux has-session -t ${SERVICE_SESSION} 2>/dev/null; then
-    m=$(tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -E "^${name}-L[012]-F[0-4]$" | head -1)
+  if tmux has-session -t ${ORCH_SERVICE_SESSION} 2>/dev/null; then
+    m=$(tmux list-windows -t ${ORCH_SERVICE_SESSION} -F '#W' 2>/dev/null | grep -E "^${name}-L[012]-F[0-4]$" | head -1)
     if [[ -n "$m" ]]; then
       echo "$m"
       return 0
@@ -354,7 +357,7 @@ cmd_register() {
   # 找当前 tmux 端的实际名
   local current_actual_name
   if ! current_actual_name=$(find_actual_name "$name"); then
-    echo "❌ tmux 端找不到 $name（既不是独立 session 也不是 ${SERVICE_SESSION} window）" >&2
+    echo "❌ tmux 端找不到 $name（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION} window）" >&2
     exit 3
   fi
 
@@ -516,18 +519,18 @@ discover_workers() {
   local s
   while IFS= read -r s; do
     [[ -z "$s" ]] && continue
-    [[ "$s" == "${SERVICE_SESSION}" ]] && continue
+    [[ "$s" == "${ORCH_SERVICE_SESSION}" ]] && continue
     if [[ "$s" =~ ^.+-L[012]-F[0-4]$ ]]; then
       echo "${s}:0"
     fi
   done < <(tmux ls -F '#{session_name}' 2>/dev/null)
 
-  if tmux has-session -t ${SERVICE_SESSION} 2>/dev/null; then
+  if tmux has-session -t ${ORCH_SERVICE_SESSION} 2>/dev/null; then
     local w
     while IFS= read -r w; do
       [[ -z "$w" ]] && continue
       [[ "$w" =~ ^.+-L[012]-F[0-4]$ ]] && echo "$w"
-    done < <(tmux list-windows -t ${SERVICE_SESSION} -F '#{window_name}' 2>/dev/null)
+    done < <(tmux list-windows -t ${ORCH_SERVICE_SESSION} -F '#{window_name}' 2>/dev/null)
   fi
 }
 

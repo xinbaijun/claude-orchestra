@@ -33,20 +33,24 @@
 set -uo pipefail
 # 注意：不 set -e，单 session 失败不停整批
 
-JSONL_DIR="${JSONL_DIR}"
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
+JSONL_DIR="${ORCH_JSONL_DIR}"
 SESSIONS_DIR="$HOME/.claude/sessions"
 
 # Step 1: 收集 target session 列表
 if [[ $# -gt 0 ]]; then
   sessions=("$@")
 else
-  # 默认拿全部非管家 session（排除 ${BUTLER_SESSION} 锚点）
+  # 默认拿全部非管家 session（排除 $ORCH_BUTLER_SESSION 锚点）
   if ! tmux ls 2>/dev/null > /tmp/jsonl-status-tmuxls.$$; then
     echo "❌ tmux ls 失败 — 没在 tmux 环境 / tmux server 没起来" >&2
     rm -f /tmp/jsonl-status-tmuxls.$$
     exit 2
   fi
-  mapfile -t sessions < <(grep -vE '^${BUTLER_SESSION}:' /tmp/jsonl-status-tmuxls.$$ | cut -d: -f1)
+  # ⚠️ 单引号坑：sed 时代占位符在单引号里也被替换成字面值；runtime 变量必须双引号才展开
+  mapfile -t sessions < <(grep -vE "^${ORCH_BUTLER_SESSION}:" /tmp/jsonl-status-tmuxls.$$ | cut -d: -f1)
   rm -f /tmp/jsonl-status-tmuxls.$$
 fi
 

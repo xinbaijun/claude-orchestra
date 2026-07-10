@@ -14,13 +14,13 @@
 #      - OK → 继续（focus 状态记在 audit reason，不影响决策）
 #   2. tmux send-keys Enter → worker auto-batch
 #   3. chore-monitor-log ✅ 记一条（含 attach state）
-#   4. chore-monitor-board-upsert 撞框列加一条
+#   4. board-upsert 撞框列加一条
 #
 # 输出：stdout 一行
 #   APPROVED      <session>   sent-Enter
 #   SKIPPED-GONE  <session>   frame-already-gone
 #
-# 注：上游 chore-monitor cc 必须已经用 chore-monitor-classify-cmd 判过 safe，本脚本不重判。
+# 注：上游 chore-monitor cc 必须已经用 classify-cmd 判过 safe，本脚本不重判。
 
 set -uo pipefail
 
@@ -67,6 +67,6 @@ chore-monitor-log "✅" "$SESSION" "撞框 \"${CMD_SUMMARY}\" auto-batch Enter [
 
 # Stage 4: board upsert 撞框字段
 HHMM=$(date '+%H:%M')
-chore-monitor-board-upsert "$SESSION" "frame=${HHMM}(已批)" >/dev/null 2>&1 || true
+board-upsert "$SESSION" "frame=${HHMM}(已批)" >/dev/null 2>&1 || true
 
 echo "APPROVED	${SESSION}	sent-Enter"

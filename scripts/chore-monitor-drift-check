@@ -6,7 +6,7 @@
 # 用法：chore-monitor-drift-check <session> <task_short_string>
 #   <task_short_string> 由 cc LLM 从 capture-pane 提炼出（~30 字内 task 概述）
 #
-# 行为（recent5 持久化归 chore-monitor-board-upsert task_q= 维护，本脚本只读不写）：
+# 行为（recent5 持久化归 board-upsert task_q= 维护，本脚本只读不写）：
 #   ⚠️ 调用顺序：**先 drift-check 再 board-upsert task_q=**（队列必须是纯历史；
 #      入队后 head 永远 == 新 task，没法区分「稳定」和「刚切换」）
 #   1. 读 board.md 该 session 备注列 `recent5=[...]` 队列（dedup 队列，head = 上轮 task）
@@ -24,13 +24,16 @@
 #   CANDIDATE    <session>   commits=<count>   ↓ commit 主题列继续 stdout 多行（喂 LLM 判）
 #   THROTTLED    <session>   last_push_<ts>
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/chore-monitor" 2>/dev/null
-BOARD_FILE="${BOARD_FILE:-${PROJECT_ROOT}/docs/ai-workflow/session_board.md}"
-STATE_FILE="${DRIFT_STATE_FILE:-$XHM_VAR/chore-monitor/drift.json}"
+mkdir -p "$ORCH_VAR/chore-monitor" 2>/dev/null
+BOARD_FILE="${BOARD_FILE:-${ORCH_WORKSPACE}/docs/ai-workflow/session_board.md}"
+STATE_FILE="${DRIFT_STATE_FILE:-$ORCH_VAR/chore-monitor/drift.json}"
 THROTTLE_SEC=86400
 
 if [[ $# -lt 2 ]]; then
@@ -42,7 +45,7 @@ SESSION="$1"
 NEW_TASK="$2"
 NOW=$(date +%s)
 
-# sanitize + 截 20 字 — 必须跟 chore-monitor-board-upsert task_q= 规则一致（严格相等对比）
+# sanitize + 截 20 字 — 必须跟 board-upsert task_q= 规则一致（严格相等对比）
 NEW_TASK=$(echo "$NEW_TASK" | tr -d '|[]"' | tr '\n' ' ' | sed 's/^ *//;s/ *$//')
 NEW_TASK="${NEW_TASK:0:20}"
 

@@ -11,7 +11,7 @@
 # 防呆（治 LLM 裸 send-keys 三大坑）：
 #   - 框已过 → REJECT 不污染输入（"1" 字符进对话框会留垃圾文本）
 #   - target 不存在 → fail-fast
-#   - butler ambiguous（${SERVICE_SESSION} / 管家 / butler）→ 显式 ${BUTLER_SESSION}
+#   - butler ambiguous（$ORCH_SERVICE_SESSION / 管家 / butler）→ 显式 $ORCH_BUTLER_SESSION
 #   - thinking 时 Enter 被吃 → msg + sleep 0.3 + Enter 分两步发（治本）
 #   - 默认走 Enter（cc highlight 1.Yes 是默认值）不发 "1" 字符
 #   - 批后 0.5s 二次 capture verify 框真过了，否则 RETRY-PENDING（不重批，让上层判断）
@@ -20,7 +20,7 @@
 # chore-monitor 自己仍走 chore-monitor-auto-approve（带 monitor 专属 ledger）。
 # 本脚本服务于 butler / supervisor / 用户自己跨对话批框的通用场景。
 #
-# audit log $XHM_VAR/audit/approve.log（事后查谁批过啥）。
+# audit log $ORCH_VAR/audit/approve.log（事后查谁批过啥）。
 #
 # Exit codes:
 #   0  批成功（框过了）
@@ -31,14 +31,16 @@
 
 set -uo pipefail
 
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 # resolve_target（同 talk / tpush 同款）
 
-XHM_VAR="${XHM_VAR:-${PROJECT_ROOT}/var}"
-mkdir -p "$XHM_VAR/audit" 2>/dev/null
+mkdir -p "$ORCH_VAR/audit" 2>/dev/null
 resolve_target() {
   local input="$1"
   case "$input" in
-    ${SERVICE_SESSION}|管家|butler) echo "${BUTLER_SESSION}"; return 0 ;;
+    "${ORCH_SERVICE_SESSION}"|管家|butler) echo "${ORCH_BUTLER_SESSION}"; return 0 ;;
   esac
   if [[ "$input" == *:* ]]; then
     echo "$input"
@@ -48,8 +50,8 @@ resolve_target() {
     echo "$input"
     return 0
   fi
-  if tmux list-windows -t ${SERVICE_SESSION} -F '#W' 2>/dev/null | grep -qx "$input"; then
-    echo "${SERVICE_SESSION}:$input"
+  if tmux list-windows -t "${ORCH_SERVICE_SESSION}" -F '#W' 2>/dev/null | grep -qx "$input"; then
+    echo "${ORCH_SERVICE_SESSION}:$input"
     return 0
   fi
   echo "$input"
@@ -63,13 +65,13 @@ if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
 
 例：
   approve chore-runner                 批默认（1.Yes）
-  approve ${SESSION_PREFIX}some-worker 2       批 2（通常 No / Cancel）
+  approve ${ORCH_SESSION_PREFIX}some-worker 2       批 2（通常 No / Cancel）
   approve butler 1                     批 butler 框（自动 anchor :butler）
 
 防呆：
   - 框不存在 → REJECT exit 3（不污染输入框）
   - session 不存在 → exit 2
-  - butler ambiguous → 锚 ${BUTLER_SESSION}
+  - butler ambiguous → 锚 ${ORCH_BUTLER_SESSION}
 EOF
   exit 1
 fi
@@ -85,7 +87,7 @@ fi
 
 # resolve
 TARGET=$(resolve_target "$INPUT") || {
-  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${SERVICE_SESSION} 看下）" >&2
+  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
   exit 2
 }
 
@@ -100,7 +102,7 @@ fi
 CAP=$(tmux capture-pane -t "$CAP_TARGET" -p 2>/dev/null | tail -20)
 if ! echo "$CAP" | grep -qE 'Do you want to proceed\?|❯ 1\.|❯ 2\.'; then
   echo "❌ REJECT: $TARGET 当前没撞权限框（capture 末 20 行无 'Do you want to proceed?' / '❯ 1.' / '❯ 2.'）" >&2
-  echo "$(date '+%F %T') approve $TARGET REJECT no-frame" >> $XHM_VAR/audit/approve.log 2>/dev/null || true
+  echo "$(date '+%F %T') approve $TARGET REJECT no-frame" >> "$ORCH_VAR/audit/approve.log" 2>/dev/null || true
   exit 3
 fi
 
@@ -116,9 +118,9 @@ sleep 0.5
 CAP_AFTER=$(tmux capture-pane -t "$CAP_TARGET" -p 2>/dev/null | tail -20)
 if echo "$CAP_AFTER" | grep -qE 'Do you want to proceed\?|❯ 1\.|❯ 2\.'; then
   echo "⚠️ RETRY-PENDING: $TARGET 批后 0.5s 框仍在（cc thinking 慢 / 没收到 Enter，需上层重试或人工）" >&2
-  echo "$(date '+%F %T') approve $TARGET RETRY-PENDING choice=$CHOICE" >> $XHM_VAR/audit/approve.log 2>/dev/null || true
+  echo "$(date '+%F %T') approve $TARGET RETRY-PENDING choice=$CHOICE" >> "$ORCH_VAR/audit/approve.log" 2>/dev/null || true
   exit 4
 fi
 
 echo "✅ approve → $TARGET (choice=$CHOICE)"
-echo "$(date '+%F %T') approve $TARGET OK choice=$CHOICE" >> $XHM_VAR/audit/approve.log 2>/dev/null || true
+echo "$(date '+%F %T') approve $TARGET OK choice=$CHOICE" >> "$ORCH_VAR/audit/approve.log" 2>/dev/null || true

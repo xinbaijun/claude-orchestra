@@ -3,7 +3,7 @@
 #
 # 仿 dispatch-prep-scout 范式：脚本干**前置摸排**，LLM 看 brief 决定每步走啥。
 # 一次性把 /收工 8 步 LLM 需要看的"哪些状态文件有本会话相关条目 / 改动文件性质
-# 分类 / commit 主题推荐"打包成一份 brief，省 5-10 次单独 grep + ${GIT_WRAPPER} status。
+# 分类 / commit 主题推荐"打包成一份 brief，省 5-10 次单独 grep + $ORCH_GIT_WRAPPER status。
 #
 # 用法：
 #   worker-closeout-scan                       自动从 tmux display-message 取本 session
@@ -33,6 +33,9 @@
 
 set -uo pipefail
 
+# 运行时参数（ORCH_WORKSPACE / ORCH_GIT_WRAPPER 等）单点求值
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 SESSION=""
 
 while [[ "${1:-}" == --* ]]; do
@@ -53,19 +56,21 @@ if [[ -z "$SESSION" ]]; then
   fi
 fi
 
-XHM=${PROJECT_ROOT}
-RESUME=$XHM/docs/ai-workflow/resume_here.md
-PENDING_Q=$XHM/docs/ai-workflow/pending_questions.md
-PENDING_T=$XHM/docs/ai-workflow/pending_tests.md
-BOARD=$XHM/docs/ai-workflow/session_board.md
-CHANGES=$XHM/claude_changes.md
+WS="$ORCH_WORKSPACE"
+RESUME=$WS/docs/ai-workflow/resume_here.md
+PENDING_Q=$WS/docs/ai-workflow/pending_questions.md
+PENDING_T=$WS/docs/ai-workflow/pending_tests.md
+BOARD=$WS/docs/ai-workflow/session_board.md
+CHANGES=$WS/claude_changes.md
+# 可选：多项目 monorepo 时的项目子目录前缀（git status 路径可能带它），缺省空
+SUBDIR="${ORCH_PROJECT_SUBDIR:-}"
 
 echo "📊 收工前置摸排 — \`$SESSION\`"
 echo ""
 
 # ────────── 1. git status 改动文件清单 ──────────
 echo "🔹 git status 改动文件（commit 候选白名单）："
-status_out=$(${GIT_WRAPPER} status --porcelain 2>/dev/null || true)
+status_out=$("$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" status --porcelain 2>/dev/null || true)
 if [[ -z "$status_out" ]]; then
   echo "  ✗ working tree clean（本会话可能没动代码 → /收工 Step 6 commit 跳过）"
   STATUS_CLEAN=1
@@ -121,8 +126,8 @@ if (( STATUS_CLEAN == 0 )); then
   declare -A categories
   for f in $all_files; do
     [[ -z "$f" ]] && continue
-    # 去项目子目录前缀（git status 从仓根看，路径可能带子目录前缀）
-    f="${f#${PROJECT_SUBDIR}/}"
+    # 去项目子目录前缀（git status 从仓根看，路径可能带子目录前缀；SUBDIR 空 = no-op）
+    f="${f#${SUBDIR:+$SUBDIR/}}"
     case "$f" in
       scripts/*) categories[scripts]=1 ;;
       .claude/commands/*) categories[sop]=1 ;;
@@ -172,7 +177,7 @@ fi
 #    换到自己项目时改成你的 API 路径前缀；纯通用工具项目可整段删。
 echo "🔹 接口接入检测（grep diff 接口前缀）："
 if (( STATUS_CLEAN == 0 )) && [[ -n "$modified_files" ]]; then
-  api_hits=$(${GIT_WRAPPER} diff -- $modified_files 2>/dev/null | grep -E '^\+.*(/v3/|/app-v2/)' | head -3 || true)
+  api_hits=$("$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" diff -- $modified_files 2>/dev/null | grep -E '^\+.*(/v3/|/app-v2/)' | head -3 || true)
   if [[ -n "$api_hits" ]]; then
     echo "  ✅ 检测到接口路径，Step 5 可能需要 append 接口测试报告："
     echo "$api_hits" | awk '{ printf "      %s\n", $0 }'
@@ -193,7 +198,7 @@ realdevice_reasons=()
 
 # 路径启发
 for f in $all_files; do
-  f="${f#${PROJECT_SUBDIR}/}"
+  f="${f#${SUBDIR:+$SUBDIR/}}"
   case "$f" in
     ios/*|android/*) need_realdevice=1; realdevice_reasons+=("native: $f") ;;
     lib/net/*) need_realdevice=1; realdevice_reasons+=("net: $f（接口对接需真机回归）") ;;
@@ -205,7 +210,7 @@ done
 
 # diff 关键词启发
 if (( STATUS_CLEAN == 0 )) && [[ -n "$modified_files" ]]; then
-  if ${GIT_WRAPPER} diff -- $modified_files 2>/dev/null \
+  if "$ORCH_GIT_WRAPPER" -C "$ORCH_WORKSPACE" diff -- $modified_files 2>/dev/null \
     | grep -qE '^\+.*(Push|Camera|VideoPlayer|RTMP|RTSP|iap_|Apple|Google Pay|MethodChannel)'; then
     need_realdevice=1
     realdevice_reasons+=("diff 命中真机 SDK 关键词")

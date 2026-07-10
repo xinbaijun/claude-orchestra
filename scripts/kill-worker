@@ -15,7 +15,7 @@
 #   - <session> 必须存在（tmux has-session 校验）；不存在拒绝（避免误 kill 名字相近的）
 #   - 精确名 miss → 剥 -L<n>-F<n> 后缀按基名 fuzzy 匹配 live session（治 daemon -F 后缀漂移致旧名失效）；
 #     唯一命中直接 kill，多候选列名单拒绝执行
-#   - 拒绝 kill 服务 session：${SERVICE_SESSION} / chore-runner / chore-monitor（butler 自己也拒）
+#   - 拒绝 kill 服务 session：$ORCH_SERVICE_SESSION / chore-runner / chore-monitor（butler 自己也拒）
 #   - summary 必传 + 必须含 ⚪/✅/❌ 任一 emoji 或 unicode 等价物（强制留有意义记录，杜绝空白历史段）
 #   - 两件套**任一失败不阻断**后面（kill 成功才算大势已去，board 失败 log 警告）
 #
@@ -31,12 +31,13 @@
 
 set -uo pipefail
 
+# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 # resolve_target（治 daemon F 自适应降频 rename -F<n> 后缀后调用方拿旧名 target 不存在。
 # kill 不可逆 → fuzzy 基名多候选时不直接 kill，见下方 RESOLVE_KIND==fuzzy 段）
-_RT_LIB="$(dirname "${BASH_SOURCE[0]}")/resolve-target.sh"
-[[ -f "$_RT_LIB" ]] || _RT_LIB=${PROJECT_ROOT}/scripts/resolve-target.sh
 # shellcheck source=/dev/null
-source "$_RT_LIB"
+source "$(dirname "$(readlink -f "$0")")/resolve-target.sh"
 
 if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
   cat <<EOF
@@ -48,11 +49,11 @@ if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
   2. board_move_to_history（活跃→历史段）
 
 例：
-  kill-worker ${SESSION_PREFIX}app-slim '- 2026-06-05 ⚪ \`${SESSION_PREFIX}app-slim\` — Phase 3 完工，commit a1b2c3d'
+  kill-worker ${ORCH_SESSION_PREFIX}app-slim '- 2026-06-05 ⚪ \`${ORCH_SESSION_PREFIX}app-slim\` — Phase 3 完工，commit a1b2c3d'
 
 防呆：
   - session 必须存在（拒名字打错）
-  - 拒 kill 服务 session（${SERVICE_SESSION} / chore-runner / chore-monitor）
+  - 拒 kill 服务 session（${ORCH_SERVICE_SESSION} / chore-runner / chore-monitor）
   - summary 必含 ⚪/✅/❌（强制记录有意义）
 EOF
   exit 1
@@ -76,16 +77,16 @@ SESSION="$RESOLVE_OUT"
 
 # session 名校验：拒服务 session（在 resolved 名上跑，防 fuzzy/passthrough 命中服务 window）
 case "$SESSION" in
-  ${SERVICE_SESSION}|chore-runner|chore-monitor|butler|${SERVICE_SESSION}:*)
-    echo "❌ 拒绝 kill 服务 session: $SESSION（butler / chore-runner / chore-monitor / ${SERVICE_SESSION} 是常驻 service worker）" >&2
+  "${ORCH_SERVICE_SESSION}"|chore-runner|chore-monitor|butler|"${ORCH_SERVICE_SESSION}":*)
+    echo "❌ 拒绝 kill 服务 session: $SESSION（butler / chore-runner / chore-monitor / ${ORCH_SERVICE_SESSION} 是常驻 service worker）" >&2
     exit 2
     ;;
 esac
 
-# 前缀围栏：只允许 kill ${SESSION_PREFIX} 前缀 session。worker 都是 ${SESSION_PREFIX}*（tspawn 强制前缀）；
-# 防误 kill 别人的非前缀 session —— ${SESSION_PREFIX} 前缀才是本项目的对话。
-if [[ "$SESSION" != ${SESSION_PREFIX}* ]]; then
-  echo "❌ 拒绝 kill 非 ${SESSION_PREFIX} 前缀 session: $SESSION（${SESSION_PREFIX} 前缀才是本项目的；别的可能是别人的对话，不动）" >&2
+# 前缀围栏：只允许 kill $ORCH_SESSION_PREFIX 前缀 session。worker 都是该前缀（tspawn 强制前缀）；
+# 防误 kill 别人的非前缀 session —— $ORCH_SESSION_PREFIX 前缀才是本项目的对话。
+if [[ "$SESSION" != "$ORCH_SESSION_PREFIX"* ]]; then
+  echo "❌ 拒绝 kill 非 ${ORCH_SESSION_PREFIX} 前缀 session: $SESSION（${ORCH_SESSION_PREFIX} 前缀才是本项目的；别的可能是别人的对话，不动）" >&2
   exit 2
 fi
 
@@ -126,16 +127,16 @@ fi
 
 # 项目管家生命周期结束点检测：调用者是项目管家且 kill 的是其命名空间内
 # 子对话 → 记 PB_KILL，Stage 2 后自动 talk 真管家报备（脚本兜底，对称 tspawn 开始点）。
-# （项目管家 session 命名形如 ${SESSION_PREFIX}<ns>-PB-L<n>-F<n>，其子对话以 <ns>- 起头）
+# （项目管家 session 命名形如 <前缀><ns>-PB-L<n>-F<n>，其子对话以 <ns>- 起头）
 declare -A LEGACY_PB=()
 PB_KILL=0
 PB_CALLER=""
 PB_NS=""
 if [[ -n "${TMUX:-}" ]]; then
   caller_session=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_name}' 2>/dev/null || echo "")
-  if [[ "$caller_session" =~ ^(${SESSION_PREFIX}.+)-PB-L[012]-F[0-4]$ ]]; then
+  if [[ "$caller_session" =~ ^(${ORCH_SESSION_PREFIX}.+)-PB-L[012]-F[0-4]$ ]]; then
     PB_NS="${BASH_REMATCH[1]}"
-  elif [[ "$caller_session" =~ ^(${SESSION_PREFIX}.+)-L[012]-F[0-4]$ ]]; then
+  elif [[ "$caller_session" =~ ^(${ORCH_SESSION_PREFIX}.+)-L[012]-F[0-4]$ ]]; then
     legacy_base="${BASH_REMATCH[1]}"
     PB_NS="${LEGACY_PB[$legacy_base]:-}"
   fi
@@ -168,7 +169,7 @@ fi
 # 子对话 → 自动 talk 真管家报备（对称 tspawn 开始点）。best-effort 不阻断。
 if (( PB_KILL == 1 )); then
   if command -v talk >/dev/null 2>&1 && \
-     talk ${BUTLER_SESSION} "🪦 项目管家 $PB_CALLER 回收子对话 $SESSION" >/dev/null 2>&1; then
+     talk "${ORCH_BUTLER_SESSION}" "🪦 项目管家 $PB_CALLER 回收子对话 $SESSION" >/dev/null 2>&1; then
     echo "✅ 已 talk 真管家（生命周期结束点通知：回收 $SESSION）"
   else
     echo "⚠️ talk 真管家失败（不致命；PB 可手动 talk 补报）" >&2

@@ -2,7 +2,7 @@
 # chore-monitor-mcp-classify — MCP failed 完整分类（检测 + mute 判断）
 #
 # 替代 chore-monitor SOP 原 MCP failed mute list 段（~75 行 inline bash 含 case 分支）
-# 内部调 chore-monitor-mcp-detect 拿 server list，结合 session 当前任务做 mute 判断
+# 内部调 mcp-detect 拿 server list，结合 session 当前任务做 mute 判断
 #
 # 用法：chore-monitor-mcp-classify <session>
 #
@@ -15,10 +15,14 @@
 #
 # 数据源：scripts/data/mcp-mute-rules.json
 
+# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+
 set -uo pipefail
 
-RULES_FILE="${MCP_MUTE_RULES:-${PROJECT_ROOT}/scripts/data/mcp-mute-rules.json}"
-BOARD_FILE="${BOARD_FILE:-${PROJECT_ROOT}/docs/ai-workflow/session_board.md}"
+RULES_FILE="${MCP_MUTE_RULES:-${ORCH_ROOT}/scripts/data/mcp-mute-rules.json}"
+BOARD_FILE="${BOARD_FILE:-${ORCH_WORKSPACE}/docs/ai-workflow/session_board.md}"
 
 if [[ $# -lt 1 ]]; then
   echo "用法: chore-monitor-mcp-classify <session>" >&2
@@ -28,7 +32,7 @@ fi
 SESSION="$1"
 
 # Stage 1: 调 mcp-detect 拿 server list
-SERVER_LIST=$(chore-monitor-mcp-detect "$SESSION" 2>/dev/null || echo "")
+SERVER_LIST=$(mcp-detect "$SESSION" 2>/dev/null || echo "")
 
 if [[ -z "$SERVER_LIST" ]]; then
   echo "none"

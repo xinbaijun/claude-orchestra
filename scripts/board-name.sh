@@ -16,7 +16,7 @@
 #     都先过 board_basename 收敛到基名 → 源头只存基名 → 不再有变体行。
 #
 # 用法（source 后调）：
-#   source ${PROJECT_ROOT}/scripts/board-name.sh
+#   source "$ORCH_ROOT/scripts/board-name.sh"   # 同目录兄弟库亦可 dirname ${BASH_SOURCE[0]} 姿势
 #   base=$(board_basename "$session")          # 函数形式（pure string）
 #   echo "$names" | sed -E "$BOARD_BASENAME_SED"  # pipeline 形式（同一 regex 源）
 #
@@ -33,6 +33,10 @@
 # 防重复 source
 [[ -n "${_BOARD_NAME_LIB_LOADED:-}" ]] && return 0 2>/dev/null
 _BOARD_NAME_LIB_LOADED=1
+
+# 运行时参数单点求值（本 lib 自身纯字符串零参数，source 保持库族一致姿势，幂等无害）
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/orchestra-env.sh"
 
 # pipeline 形式复用的同一 regex（sed -E 语法）；函数与管道共用此唯一定义
 BOARD_BASENAME_SED='s/-watched$//; s/-L[0-9]+-F[0-9]+$//'
