@@ -126,7 +126,7 @@ if ! echo "$SUMMARY" | grep -qE '⚪|✅|❌'; then
 fi
 
 # 项目管家生命周期结束点检测：调用者是项目管家且 kill 的是其命名空间内
-# 子对话 → 记 PB_KILL，Stage 2 后自动 talk 真管家报备（脚本兜底，对称 tspawn 开始点）。
+# 子对话 → 记 PB_KILL，Stage 2 后静默 append pb-lifecycle.log（脚本兜底，对称 tspawn 开始点）。
 # （项目管家 session 命名形如 <前缀><ns>-PB-L<n>-F<n>，其子对话以 <ns>- 起头）
 declare -A LEGACY_PB=()
 PB_KILL=0
@@ -165,15 +165,15 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-# 项目管家生命周期结束点通知：调用者是项目管家且 kill 的是其命名空间内
-# 子对话 → 自动 talk 真管家报备（对称 tspawn 开始点）。best-effort 不阻断。
+# 项目管家生命周期结束点：调用者是项目管家且 kill 的是其命名空间内子对话
+# → 静默 append pb-lifecycle.log（不 talk 真管家：高峰多 PB 并发刷屏占管家上下文，
+# 且跟 board 重复——kill-worker 已 board move 有实时态）。board 给实时态、
+# log 给历史，管家要看走 /peek。best-effort 不阻断。
 if (( PB_KILL == 1 )); then
-  if command -v talk >/dev/null 2>&1 && \
-     talk "${ORCH_BUTLER_SESSION}" "🪦 项目管家 $PB_CALLER 回收子对话 $SESSION" >/dev/null 2>&1; then
-    echo "✅ 已 talk 真管家（生命周期结束点通知：回收 $SESSION）"
-  else
-    echo "⚠️ talk 真管家失败（不致命；PB 可手动 talk 补报）" >&2
-  fi
+  PB_LOG="${ORCH_VAR}/pb-lifecycle.log"
+  [[ -f "$PB_LOG" ]] || echo "# 项目管家(PB)生命周期流水（🐣 派出 / 🪦 回收）。tspawn/kill-worker 静默 append，不打断 cc。管家 /peek / 按需读。" > "$PB_LOG"
+  printf '%s | 🪦 回收 | %s ← %s\n' "$(date '+%Y-%m-%d %H:%M')" "$PB_CALLER" "$SESSION" >> "$PB_LOG"
+  echo "🪦 PB 生命周期记 log（回收 $SESSION → $PB_LOG）"
 fi
 
 # audit log

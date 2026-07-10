@@ -20,6 +20,7 @@
 | [`notifications.md`](notifications.md) | worker `/done` push 给管家的事件流（append-only） | worker | `/done` Step 7（完工分支 `--notify`）/ `/catchup` Step 1.6（仅 commit 落地） |
 | [`butler_decisions.md`](butler_decisions.md) | 管家决策 audit trail（append-only） | 管家自己 | 管家做决策当下立即 Edit append |
 | [`known_pitfalls.md`](known_pitfalls.md) | 域特定坑点库（splash / 原生 / SDK / 构建等） | Claude | 撞到诡异问题事后写 |
+| `<project>-decisions.md` / `<project>-PB-handoff.md` / `<project>-claude_changes.md` | PB 项目族状态文件（决策流 / 换代交接底座 / 项目层变更档），PB 项目才有 | PB 及其子 worker | 见 `/project-butler` §5.5 / §0.3；子 worker 完工 append changes |
 
 ---
 

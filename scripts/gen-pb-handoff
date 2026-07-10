@@ -46,9 +46,10 @@ done
 PROJECT="${1:?用法: gen-pb-handoff [--prompt-only] <project> [pb-jsonl-uuid-or-path]}"
 JSONL_ARG="${2:-}"
 
-# 派生路径（约定俗成，跟 CLAUDE.md「文档目录约定」对齐）
+# 派生路径（约定俗成：decisions / PB-handoff 同属「状态族」，集中在 docs/ai-workflow/，
+# 跟 /project-butler §5「状态族例外」+ /项目收工 Step 2/4 的落点一致）
 DECISIONS="docs/ai-workflow/${PROJECT}-decisions.md"
-OUTPUT="${PROJECT}/docs/${PROJECT}-PB-handoff.md"
+OUTPUT="docs/ai-workflow/${PROJECT}-PB-handoff.md"
 SESSION="${ORCH_SESSION_PREFIX}${PROJECT}-handoff"
 # 生成的 prompt 用 gen-pb-handoff- 前缀命名，跟手写原型区分，避免覆盖。
 PROMPTS_DIR="$REPO/.prompts"

@@ -1,0 +1,11 @@
+# .orchestra/projects.conf 对应启用行（样例，内容虚构）
+#
+# 作用：把 acme-app-ml-pipeline-* 命名空间的 board 条目从根板路由到项目板。
+# 格式（见 scripts/board-route.sh 头注释）：<session 基名 glob><TAB><board 相对工作区根路径>
+#
+# ⚠️ 真实使用时第二列按你的项目布局改——通常是 <project>/docs/session_board.md；
+#    这里指向样例目录只为让本 demo 自洽。分隔符必须是真 TAB 不是空格。
+#
+# 把下面这行（去掉行首 # ）追加进 .orchestra/projects.conf 即启用：
+
+acme-app-ml-pipeline-*	examples/three-tier-demo/ml-pipeline-session_board.md

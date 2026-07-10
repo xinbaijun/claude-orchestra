@@ -212,11 +212,11 @@ worker 长时间不动（**jsonl > 72 小时** + capture-pane 无 thinking spinn
 
 1. **PB = 项目内派单/回收权**，只在自己的命名空间 `${SESSION_PREFIX}<projectx>-*` 内。
 2. **真管家是唯一的真管家**，PB 由真管家 bootstrap，尊重其核心地位。
-3. **生命周期两端必通知真管家**：① 派出子对话（开始） ② kill/回收子对话（结束）。其余过程对真管家静默。
+3. **生命周期两端自动留痕**：① 派出子对话（开始） ② kill/回收子对话（结束）——`tspawn`/`kill-worker` 脚本自动静默 append `var/pb-lifecycle.log`（**不 talk 打断真管家**：board 已有实时态，log 给历史，管家要看走 `/peek`）。全过程对真管家静默。
 4. **地位后缀** `-PB-L<n>-F<n>` 标识身份；**`tspawn` 检验派单来源**做闸门（非真管家 / 非对应 PB 不能往该命名空间派）；**专属 SOP** 规范行为。
 5. 命名空间锁死 `${SESSION_PREFIX}<projectx>-*`。
 
-跟 hub-worker（Agent 子代理：不进 board / 不收工 / 透明）的区别：PB 派的是**真 tmux 子对话**（占 board / 走 `/done` / 可 `revive` / 需通知）。读取/审计/单段实现走 hub-worker；长任务 / 需独立上下文监督救活走 PB 派真 worker。不需要这套的项目可完全忽略。
+跟 hub-worker（Agent 子代理：不进 board / 不收工 / 透明）的区别：PB 派的是**真 tmux 子对话**（占 board / 可 `revive` / 完工 report PB 等 `kill-worker` 收回——不走 `/done` 不自 kill）。读取/审计/单段实现走 hub-worker；长任务 / 需独立上下文监督救活走 PB 派真 worker。不需要这套的项目可完全忽略。**想看三层玩法的真实感文件实例**：`examples/three-tier-demo/`（全虚构、免安装）。
 
 ### 文档目录约定（多项目 monorepo，可选）
 

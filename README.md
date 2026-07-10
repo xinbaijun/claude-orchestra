@@ -2,7 +2,7 @@
 
 > 多 worker 并行的 Claude Code 工作流方法论 — 附一份参考实现。
 
-从一个 35 天 / 8000+ commit 的真实项目（小红猫 V3，Flutter）dogfood 迭代出来。**这个 repo 主要传递的是"使用方法"**（7 个核心 Pattern），代码是参考实现，可整套 clone 也可只拿走 1-2 个 pattern 在你自己的 repo 手动复刻。
+从一个 35 天 / 8000+ commit 的真实项目（小红猫 V3，Flutter）dogfood 迭代出来。**这个 repo 主要传递的是"使用方法"**（8 个核心 Pattern），代码是参考实现，可整套 clone 也可只拿走 1-2 个 pattern 在你自己的 repo 手动复刻。
 
 ---
 
@@ -17,14 +17,14 @@
 - **append-only 事件流** — worker 完工 / 管家决策 / 通知都追加不修改，留 audit trail
 - **dogfood 迭代** — 工作流自己用自己跑出来，每次改 SOP 都有真实 case 背书
 
-读完下面 7 个 Pattern，你可以：
+读完下面 8 个 Pattern，你可以：
 
 - **轻量借鉴**：抄 1-2 个 pattern 到自己 repo 手动复刻（不装本 repo），最低门槛是改 5 个 markdown 文件 + 1 个 CLAUDE.md
 - **全套复用**：clone + `bash init.sh` 装一套（详见底部「参考实现」段）
 
 ---
 
-## 7 个核心 Pattern
+## 8 个核心 Pattern
 
 ### Pattern 1: butler / worker 角色分离
 
@@ -153,6 +153,36 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 - 最低门槛：记住 `cc --resume <jsonl-uuid>` 这条命令 + `~/.claude/projects/-<repo>/` 路径，崩了手动 resume
 - 进阶：`myjsonl <name>` 一行反查当前 session 的 jsonl UUID，写到 board 备注里崩了好查
 
+### Pattern 8: 项目管家层级（三层编排，规模化的主体结构）
+
+项目多了以后，真管家一个上下文装不下所有项目的内部细节。**把"项目内的调度"整层下放**：
+
+```
+                ┌─────────────┐
+                │  真管家 butler │  跨项目决策 / 面向用户 / 提拔与回收 PB
+                └──────┬──────┘
+          bootstrap ↓        ↑ 静默 pb-lifecycle.log（不刷屏）
+        ┌──────────────────────────┐
+        │  项目管家 PB（每项目一个）   │  命名空间内派单+回收权 / 项目内拍板
+        │  <prefix><project>-PB-*   │  维护 <project>-decisions.md + handoff
+        └──────┬────────────┬──────┘
+        tspawn ↓            ↓ kill-worker（子 worker report 完等收回，不自 kill）
+      ┌────────────┐  ┌────────────┐
+      │ 子 worker A │  │ 子 worker B │  只干项目内的活 / report PB
+      └────────────┘  └────────────┘
+```
+
+**做法**：真管家 `tspawn` 一个 `<prefix><project>-PB-*` 并在 bootstrap prompt 里 Step 0 让它 load `/project-butler`；从此该项目内部的派单、验收、回收、拍板全归 PB，真管家只在两处出现——提拔时记一条 decisions、要看进度时 `/peek`。脚本层护栏：`tspawn` 来源检验让 PB 只能在自己命名空间 `<prefix><project>-*` 内派单（越界 exit 5），不能再提拔别的 PB。
+
+**记录路由（四象限）**：decisions 按谁管（真管家写 `butler_decisions.md`，PB 写自己的 `<project>-decisions.md`）；changes 按谁派（PB 派的子 worker 写项目层 `<project>-claude_changes.md`，真管家派的写中央档）。PB 的生命周期事件（🐣 派出 / 🪦 回收）由脚本静默 append `var/pb-lifecycle.log`，不 talk 刷真管家的屏。
+
+**为什么有效**：三层每层只装自己高度的上下文——真管家装"哪些项目在飞、要不要人拍板"，PB 装"本项目的方案与闸口"，子 worker 装"手头这个任务"。配合 PB 的上下文卫生纪律（verbose 过程插协调 worker 蒸馏，只回决策点，见 `/project-butler` §5.6）和换代机制（`gen-pb-handoff` 派 worker 合成交接文档，新 PB 冷启动 2-3 个文件重建状态），单个 PB 命名空间能跑几十个子 worker 而三层都不爆上下文。
+
+**自己怎么借鉴**：
+- 不装本 repo：在你的 CLAUDE.md 加一段"PB 角色 + 命名空间约定"，起一个 `<project>-PB` session 口头约定它只管该项目，人肉当护栏
+- 装本 repo：读 `/project-butler`（SOP 全文）+ `/项目收工`（阶段封存流程）
+- **先看长什么样**：`examples/three-tier-demo/` 一套全虚构的真实感文件（bootstrap prompt / PB 决策流 / 换代 handoff / 子 worker brief / 项目板 / 项目层 changes），免安装 5 分钟看懂三层怎么在文件里留痕
+
 ---
 
 ## 速查表
@@ -192,7 +222,7 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 
 **基础 worker / session 管理**：`tspawn` / `tpush` / `revive` / `jsonl-status` / `myjsonl` / `work_log`
 
-**worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息，带前缀闸防误发） / `approve`（批权限框） / `kill-worker`（完工三件套 cleanup；支持基名 fuzzy 唯一命中直杀，多候选才二次确认） / `mcp-reconnect`（重连 MCP）
+**worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息，带前缀闸防误发） / `approve`（批权限框） / `kill-worker`（完工两件套原子 cleanup：kill-session + board 搬历史；支持基名 fuzzy 唯一命中直杀，多候选才二次确认；PB 回收自动记 pb-lifecycle.log） / `mcp-reconnect`（重连 MCP）
 
 **append-only 状态文件写入**（2026-07 新增）：`stamp-append <file|butler> "<内容>"`（带真时间戳往决策/事件流文件顶插一条——时间戳脚本内 `date` 取，杜绝 LLM 脑补时间漂移） / `changes-append <central|项目名> "<标题>"`（变更历史档 append + 超阈自动切片归档）
 
@@ -224,6 +254,8 @@ bash scripts/install.sh
 ```
 
 跑完起管家 `tmux new -s manager -d` → `claude` → 在管家对话里打 `/butler` 看全局。
+
+想先看**三层编排**（真管家 → 项目 PB → PB 自派子 worker）的真实感文件长什么样：读 `examples/three-tier-demo/README.md`——全虚构、免安装、5 分钟看懂留痕文件怎么串（Pattern 8 的实例）。
 
 完整 setup / 参数解释 / 自定义路径 / Bell 配置见下一段「参考实现详细文档」。
 

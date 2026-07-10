@@ -174,7 +174,9 @@ ${PROJECT_ROOT}/
 │       ├── dispatch.md / 派单.md          /dispatch 命令的 6 步派单 SOP（仅管家）
 │       ├── peek.md / 巡视.md              /peek 命令的 4 步巡视 SOP（仅管家）
 │       ├── catchup.md / 盘点.md           /catchup 命令的 3 步中场补漏
-│       └── daily.md / 日报.md             /daily 命令的 4 步日报
+│       ├── daily.md / 日报.md             /daily 命令的 4 步日报
+│       ├── project-butler.md / 项目管家.md /project-butler 项目管家（PB）专属 SOP
+│       └── 项目收工.md                    PB 阶段收工（整项目封存）SOP
 │
 ├── orchestra.local.conf                   每台部署差异参数（init.sh 生成，不入 git；样例 .example）
 ├── scripts/                               工具链源码（重装 → `bash scripts/install.sh` 一键恢复）
@@ -198,7 +200,10 @@ ${PROJECT_ROOT}/
         ├── notifications.md               worker /done → 管家 push 渠道（append-only）
         ├── butler_decisions.md            管家决策 audit trail（append-only）
         ├── claude_changes.md              变更历史档（只写不读，changes-append 写入）
-        └── known_pitfalls.md              域特定坑点库
+        ├── known_pitfalls.md              域特定坑点库
+        ├── <project>-decisions.md         各 PB 的项目内决策流（append-only，PB 项目才有）
+        ├── <project>-PB-handoff.md        PB 换代交接底座（gen-pb-handoff 生成/刷新）
+        └── <project>-claude_changes.md    项目层变更档（PB 派的子 worker 写）
 ```
 
 **9 个状态文件的生命周期对比：**
@@ -241,6 +246,8 @@ CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
 | `/dispatch <任务>` | `/派单 <任务>` | **仅管家可用**。标准化派单 | 6 步 |
 | `/catchup` | `/盘点` | 中场补漏，commit + 待测 + 待答 | 3 步 |
 | `/daily` | `/日报` | 跑 work_log 脚本，加工成工作日志 | 4 步 |
+| `/project-butler` | `/项目管家` | PB 专属 SOP（命名空间/派单回收/换代/上下文卫生） | SOP |
+| `/项目收工` | — | PB 阶段收工：清子 worker → 刷 handoff → 等真管家收 | 7 步 |
 | `/rename <name>` | — | CC 内置，改 session 名 | — |
 
 ---

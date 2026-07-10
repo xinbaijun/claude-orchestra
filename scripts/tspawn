@@ -142,7 +142,7 @@ fi
 # ── 派单来源检验（项目管家层级）────────────────────────────────────────
 # 判定调用者身份（session:window），决定能否派单 + 是否要通知真管家。
 # 真管家路径完全不变（早放行）；普通 worker 越权调 tspawn 被拒（红线脚本层强制）。
-PB_SPAWN=0          # 调用者是项目管家时置 1，spawn 成功后 talk 真管家
+PB_SPAWN=0          # 调用者是项目管家时置 1，spawn 成功后静默记 pb-lifecycle.log
 PB_NS=""            # 项目管家的命名空间（<前缀><projectx>）
 CALLER_ID=""        # session:window，audit 用
 
@@ -219,7 +219,7 @@ if (( DRY_RUN == 1 )); then
   echo "   - 注入 prompt: $PROMPT ($(wc -l < "$PROMPT") 行)"
   (( NO_BOARD == 0 ))    && echo "   - board_register \"$SESSION\" \"${TASK:-待补 worker 摸排}\""
   (( NO_SENTINEL == 0 )) && echo "   - sentinel watch（tmux 名含 trust+tier 后缀，daemon 自动拾取）"
-  (( PB_SPAWN == 1 ))    && echo "   - 🐣 talk ${ORCH_BUTLER_SESSION}（项目管家生命周期开始点通知）"
+  (( PB_SPAWN == 1 ))    && echo "   - 🐣 append var/pb-lifecycle.log（项目管家生命周期开始点，静默不 talk）"
   exit 0
 fi
 
@@ -290,13 +290,13 @@ if (( NO_SENTINEL == 0 )); then
   echo "✅ sentinel watch（tmux 名 $SESSION 含 trust+tier 后缀，daemon 下 tick 自动拾取）"
 fi
 
-# 7. 项目管家生命周期开始点通知：调用者是项目管家时，spawn 成功后
-#    自动 talk 真管家报备（脚本兜底，PB 忘不了）。best-effort 不阻断。
+# 7. 项目管家生命周期开始点：调用者是项目管家时，spawn 成功后
+#    静默 append pb-lifecycle.log（不 talk 真管家：高峰多 PB 并发刷屏占管家上下文，
+#    且跟 board 重复——board_register 已有实时态）。board 给实时态、log 给历史，
+#    管家要看走 /peek。对称 kill-worker 🪦 回收段。best-effort 不阻断。
 if (( PB_SPAWN == 1 )); then
-  if command -v talk >/dev/null 2>&1 && \
-     talk "${ORCH_BUTLER_SESSION}" "🐣 项目管家 ${CALLER_ID%%:*} 派出子对话 $SESSION (命名空间 $PB_NS-*)" >/dev/null 2>&1; then
-    echo "✅ 已 talk 真管家（生命周期开始点通知：派出 $SESSION）"
-  else
-    echo "⚠️ talk 真管家失败（不致命；PB 可手动 talk 补报）" >&2
-  fi
+  PB_LOG="${ORCH_VAR}/pb-lifecycle.log"
+  [[ -f "$PB_LOG" ]] || echo "# 项目管家(PB)生命周期流水（🐣 派出 / 🪦 回收）。tspawn/kill-worker 静默 append，不打断 cc。管家 /peek / 按需读。" > "$PB_LOG"
+  printf '%s | 🐣 派出 | %s → %s (命名空间 %s-*)\n' "$(date '+%Y-%m-%d %H:%M')" "${CALLER_ID%%:*}" "$SESSION" "$PB_NS" >> "$PB_LOG"
+  echo "🐣 PB 生命周期记 log（派出 $SESSION → $PB_LOG）"
 fi
