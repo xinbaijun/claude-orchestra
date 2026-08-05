@@ -4,7 +4,7 @@
 # 干四件事：
 #   1. 交互问参数 → 生成仓根 orchestra.local.conf（scripts/ 运行时经 scripts/orchestra-env.sh 读取，
 #      不再 sed scripts/ —— 脚本文本永远不改，升级 = git pull 即可）
-#   2. sed 实例化「文档层」（CLAUDE.md.template / .claude/commands/*.md / docs/**/*.md /
+#   2. sed 实例化「文档层」（*.md.template / sop/*.md / .claude/commands/*.md / docs/**/*.md /
 #      README.md / scripts/.prompts-templates/*.md / .orchestra/*.conf 注释）——这些是给
 #      Claude / 人读的文本，占位符替换成具体值可读性最好
 #   3. 装 launcher（scripts/install.sh）
@@ -82,6 +82,29 @@ SERVICE_SESSION=$(ask SERVICE_SESSION "服务容器 tmux session 名（含 servi
 # 扁平 repo 留空即可（work_log 等按可选 env ORCH_PROJECT_SUBDIR 消费）。
 PROJECT_SUBDIR=$(ask PROJECT_SUBDIR "代码子目录前缀（扁平 repo 留空）" "${ORCH_PROJECT_SUBDIR:-}")
 
+# 时区：状态/board/decisions 的时间戳必须现场取真时间，且取时姿势要能自检。
+# 用 POSIX 固定偏移写法（不查 zoneinfo，宿主与缺 tzdata 的容器里恒定输出同一偏移）：
+#   TZ=LOC-8 → +0800（符号与偏移相反，这是 POSIX 规定）
+#   TZ=LOC+5 → -0500
+# 地区名写法（TZ=Asia/Shanghai）在缺对应 zoneinfo 的镜像里会**静默回退 UTC**，
+# 不报错、只给错时间，因此不作为 canonical。默认值从本机当前偏移反推。
+_sys_offset=$(date '+%z')                       # 如 +0800 / -0500
+_off_h=$((10#${_sys_offset:1:2}))               # 小时数（去前导零）
+_off_m=$((10#${_sys_offset:3:2}))               # 分钟数
+if [[ "${_sys_offset:0:1}" == "+" ]]; then _posix_sign="-"; else _posix_sign="+"; fi
+if [[ "$_off_m" -eq 0 ]]; then
+  _tz_default="LOC${_posix_sign}${_off_h}"
+else
+  _tz_default="LOC${_posix_sign}${_off_h}:$(printf '%02d' "$_off_m")"
+fi
+TZ_SPEC=$(ask TZ_SPEC "取时用的 POSIX 时区串（符号与偏移相反）" "$_tz_default")
+TZ_OFFSET=$(TZ="$TZ_SPEC" date '+%z')
+echo -e "  ${YELLOW}↳ 自检：TZ=$TZ_SPEC date '+%z' → $TZ_OFFSET$([ "$TZ_OFFSET" = "$_sys_offset" ] && echo "  ✅ 与本机一致" || echo "  ⚠️ 与本机 $_sys_offset 不一致，确认这是你要的")${R}"
+
+# 协调语言：管家/PB/AGENT 新生成的协调文本（派单 brief、纠偏、handoff、验收说明）
+# 统一用哪种语言。命令/路径/代码标识等 literal token 不受此约束。
+COORD_LANG=$(ask COORD_LANG "团队协调文本统一语言（如 中文 / English）" "${ORCH_COORD_LANG:-中文}")
+
 # JSONL_DIR：runtime 已由 orchestra-env.sh 从 ORCH_WORKSPACE 派生（cc 键编码规则：
 # cwd 非字母数字字符全部替换为 -），init 不再问、不再往 conf 写；下面这个值只喂给
 # 文档层 sed（文档里引用 ${JSONL_DIR} 的示例命令要可直接复制粘贴）。
@@ -120,6 +143,8 @@ cat <<EOF
   GIT_AUTHOR_NAME  = $GIT_AUTHOR_NAME
   GIT_AUTHOR_EMAIL = $GIT_AUTHOR_EMAIL
   JSONL_DIR        = $JSONL_DIR  (runtime 由 orchestra-env.sh 派生，仅文档示例用)
+  TZ_SPEC          = $TZ_SPEC  →  $TZ_OFFSET
+  COORD_LANG       = $COORD_LANG
   INSTALL_XHMAPI   = $INSTALL_XHMAPI
   API_HOST         = $API_HOST
   API_PREFIX       = $API_PREFIX
@@ -149,6 +174,9 @@ if [[ "$SERVICE_SESSION" != "${SESSION_PREFIX}services" ]]; then add_conf "ORCH_
 if [[ "$CLI_CMD" != "claude" ]];                     then add_conf "ORCH_CLI_CMD=\"$CLI_CMD\""; fi
 if [[ "$GIT_WRAPPER" != "git" ]];                    then add_conf "ORCH_GIT_WRAPPER=\"$GIT_WRAPPER\""; fi
 if [[ -n "$PROJECT_SUBDIR" ]];                       then add_conf "ORCH_PROJECT_SUBDIR=\"$PROJECT_SUBDIR\""; fi
+add_conf "ORCH_TZ_SPEC=\"$TZ_SPEC\""
+add_conf "ORCH_TZ_OFFSET=\"$TZ_OFFSET\""
+if [[ "$COORD_LANG" != "中文" ]];                    then add_conf "ORCH_COORD_LANG=\"$COORD_LANG\""; fi
 if [[ "$INSTALL_XHMAPI" = "1" ]]; then
   add_conf "ORCH_API_HOST=\"$API_HOST\""
   if [[ "$API_PREFIX" != "/v3" ]]; then add_conf "ORCH_API_PREFIX=\"$API_PREFIX\""; fi
@@ -213,9 +241,30 @@ for f in $FILES; do
     -e "s|\${API_HOST}|$API_HOST|g" \
     -e "s|\${API_PREFIX}|$API_PREFIX|g" \
     -e "s|\${TEST_ACCOUNT}|$TEST_ACCOUNT|g" \
+    -e "s|\${TZ_SPEC}|$TZ_SPEC|g" \
+    -e "s|\${TZ_OFFSET}|$TZ_OFFSET|g" \
+    -e "s|\${COORD_LANG}|$COORD_LANG|g" \
     "$f"
 done
 echo "  ✅ 替换完成（处理 $(echo "$FILES" | wc -w) 个文件；scripts/ 未动）"
+
+# 3.5 三个模板落位（真相层级：CLAUDE.md 薄入口 → ORCHESTRA.md 制度 + PROJECT.md 项目事实）
+#     已存在的不覆盖 —— 重跑 init 不会冲掉你填过的 PROJECT.md。
+echo ""
+echo -e "${B}${BLUE}[2.5/4] 模板落位（CLAUDE.md / ORCHESTRA.md / PROJECT.md）...${R}"
+NEED_FILL_PROJECT=0
+for pair in "CLAUDE.md.template:CLAUDE.md" "ORCHESTRA.md.template:ORCHESTRA.md" "PROJECT.md.template:PROJECT.md"; do
+  src="${pair%%:*}"; dst="${pair##*:}"
+  if [[ ! -f "$src" ]]; then
+    echo -e "  ${YELLOW}⚠️  缺 $src，跳过${R}"
+  elif [[ -f "$dst" ]]; then
+    echo -e "  ${YELLOW}✓ $dst 已存在，跳过${R}（要重置删了再跑）"
+  else
+    cp "$src" "$dst"
+    echo "  ✅ $src → $dst"
+    [[ "$dst" = "PROJECT.md" ]] && NEED_FILL_PROJECT=1
+  fi
+done
 
 # 4. 装 launcher（install.sh 自己 source orchestra-env.sh 取参，上面 conf 已就位）
 echo ""
@@ -343,10 +392,23 @@ EOF
 fi
 cat <<EOF
 
-  $([ "$INSTALL_XHMAPI" = "1" ] && echo "6." || echo "5.") 想了解每个 slash 命令的详细 SOP：
-       cat .claude/commands/butler.md
-       cat .claude/commands/dispatch.md
-       ...
+  $([ "$INSTALL_XHMAPI" = "1" ] && echo "6." || echo "5.") 想了解每个命令的详细 SOP（真身在 sop/，.claude/commands/ 只是薄壳）：
+       cat sop/butler.md
+       cat sop/dispatch.md
+       ls  sop/
+
+  规则真相层级：
+       CLAUDE.md      薄加载入口（只 include，不定义规则）
+       ORCHESTRA.md   公共制度 canonical（模板自带，升级 git pull）
+       PROJECT.md     你这个项目自己的事实（需要你填）
+       sop/*.md       各命令 canonical 语义
+       docs/reference/ 工具全表与机制细节（按需 grep，不默认读）
 
   README.md 详细介绍工作流哲学 + 卖点 + 自由定制。
 EOF
+if [[ "$NEED_FILL_PROJECT" = "1" ]]; then
+cat <<EOF
+  ${YELLOW}📝 下一件事：填 PROJECT.md${R}（技术栈 / 目录 / 部署铁律 / 项目坑）——
+     没填的话，规则层不知道你这是啥项目。ORCHESTRA.md 不用动。
+EOF
+fi

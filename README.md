@@ -33,7 +33,7 @@
 **为什么有效**：单 Claude 同时做"全局调度 + 写代码"会漂；分离后管家上下文只装"决策与状态"，工作 Claude 上下文只装"当前任务"，各自远不到压缩阈值。
 
 **自己怎么借鉴**（不装本 repo）：
-- 在你的 `CLAUDE.md` 加一段"管家 vs 工作角色"说明 + 硬约束清单
+- 在你的 `ORCHESTRA.md` 加一段"管家 vs 工作角色"说明 + 硬约束清单
 - 起一个 tmux session 命名为 `manager` / `butler`，跑 Claude Code
 - 在 `manager` 对话里开头说一句"你是管家，本会话只读总结不动代码"，让 Claude 自己守约束
 - 别的活全开新 session
@@ -65,7 +65,7 @@
 
 **自己怎么借鉴**：
 - 在你的 `docs/` 加 `session_board.md` 单表
-- 在 `CLAUDE.md` 加一段"开新对话 Step 0.5 必须 upsert 一行"
+- 在 `ORCHESTRA.md` 加一段"开新对话 Step 0.5 必须 upsert 一行"
 - 每周手动跑 `tmux ls` 对账（不必上 daemon，少 session 量级人眼足够）
 
 ### Pattern 4: 真相在文件里不在对话里
@@ -87,7 +87,7 @@
 
 **自己怎么借鉴**：
 - 在你 repo 新建 `docs/ai-workflow/` 目录 + 6 个空文件 + 各自 schema header
-- `CLAUDE.md` 顶部加一段"每次会话开头按顺序读这几个地方"（历史档除外）
+- `ORCHESTRA.md` 顶部加一段"每次会话开头按顺序读这几个地方"（历史档除外）
 - 强制规则：任务中止前必须 append `resume_here.md`，不准只在对话里说"先这样"
 
 ### Pattern 5: 小活不破戒（两种实现，按规模选）

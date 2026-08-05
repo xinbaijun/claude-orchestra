@@ -8,7 +8,7 @@
 
 - **Append-only**：管家做决策当下立即 Edit append 一行；**永远不修改过去条目**
 - **最新在上**：跟 `notifications.md` / `resume_here.md` 一致。读头 N 行拿最新 N 条，不需要 tail
-- **管家自己 Edit append**：append-only 单文件无 scope creep 风险，管家白名单例外允许（详见 `.claude/commands/butler.md` 顶部硬约束段）
+- **管家自己 Edit append**：append-only 单文件无 scope creep 风险，管家白名单例外允许（详见 `sop/butler.md` 顶部硬约束段）
 - **commit 由 `butler_commit` bash function 触发**：管家 Edit 默认不 commit；用 `butler_commit` 一行命令落地（自检 dirty / clean 跳过）；通常 `/peek` 末段顺手调，或用户口语显式触发
 - **不归档不删 → 超 5000 行触发归档**到 `docs/_archive/butler_decisions/<start>_to_<end>.md`
 

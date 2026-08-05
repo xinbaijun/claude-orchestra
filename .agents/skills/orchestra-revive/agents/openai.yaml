@@ -1,0 +1,6 @@
+interface:
+  display_name: "编队复活"
+  short_description: "救活已 kill 的 worker"
+  default_prompt: "使用 $orchestra-revive 复活指定 worker。"
+policy:
+  allow_implicit_invocation: false

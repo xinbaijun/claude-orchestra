@@ -49,4 +49,4 @@ PB 管项目 → 写 `ml-pipeline-decisions.md`；子 worker 是 PB 派的 → �
 1. **改名**：把 `acme-app` 换成你 init.sh 装机时的 PROJECT_NAME，`ml-pipeline` 换成你的子项目名；PB / 子 worker 会话名照 `<前缀><项目>-<角色>` 拼。
 2. **注册路由**：照 `projects.conf.snippet` 往 `.orchestra/projects.conf` 加一行（board 路径按你的项目布局改，通常是 `<project>/docs/session_board.md`）。
 3. **提拔 PB**：真管家照 `bootstrap-pb.prompt.md` 的骨架写派单 prompt，`tspawn` 起 PB；PB 建自己的 `<project>-decisions.md`。
-4. **跑起来**：PB 照 `sub-worker-brief.prompt.md` 骨架派子 worker；子 worker 完工 report PB + append 项目层 changes + 等 `kill-worker` 收回。SOP 详见 `.claude/commands/project-butler.md` 与 CLAUDE.md「两套记录模型」段。
+4. **跑起来**：PB 照 `sub-worker-brief.prompt.md` 骨架派子 worker；子 worker 完工 report PB + append 项目层 changes + 等 `kill-worker` 收回。SOP 详见 `sop/project-butler.md` 与 ORCHESTRA.md「两套记录模型」段。

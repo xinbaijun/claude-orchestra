@@ -1,0 +1,6 @@
+interface:
+  display_name: "编队巡视"
+  short_description: "轻量查看各 worker 状态与板漂"
+  default_prompt: "使用 $orchestra-look 按巡视 SOP 看一圈当前 worker。"
+policy:
+  allow_implicit_invocation: false

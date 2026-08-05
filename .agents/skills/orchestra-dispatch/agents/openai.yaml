@@ -1,0 +1,6 @@
+interface:
+  display_name: "编队派单"
+  short_description: "按派单 SOP 起一个有界 fresh worker"
+  default_prompt: "使用 $orchestra-dispatch 按派单 SOP 完成本次派单。"
+policy:
+  allow_implicit_invocation: false

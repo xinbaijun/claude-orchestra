@@ -1,6 +1,6 @@
 # Claude Changes Log — 中央层变更历史档
 
-> **用途**：worker 完工时 append 一条结构化变更条目，形成可 grep 的项目变更历史。**只写不读**——会话开局不默认读（开局读 CLAUDE.md / pending_tests / resume_here / pending_questions 四件），后续任务依赖近期改动上下文时再按需 grep。配合 `changes-append` 工具写入（自动 date 填标题日期 + 定位插入点 + 超阈自动归档），不必手工 Edit。
+> **用途**：worker 完工时 append 一条结构化变更条目，形成可 grep 的项目变更历史。**只写不读**——会话开局不默认读（开局读 ORCHESTRA.md / pending_tests / resume_here / pending_questions 四件），后续任务依赖近期改动上下文时再按需 grep。配合 `changes-append` 工具写入（自动 date 填标题日期 + 定位插入点 + 超阈自动归档），不必手工 Edit。
 
 ---
 

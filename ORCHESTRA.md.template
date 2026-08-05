@@ -1,0 +1,230 @@
+# ${PROJECT_NAME} 编队 — 公共制度与全员工作流规则
+
+本文件是**编队公共制度的 canonical 真相源**。项目事实、任务状态、决策、待测和 handoff 只保存在现有文件体系中，不属于任何模型或会话提供方。任何运行时都必须遵守本文件；加载入口不得再定义第二套政策。
+
+> **这是 `ORCHESTRA.md` 模板**，安装后由 `init.sh` 实例化到工作区根。它替代了早期版本里那个「一个 CLAUDE.md 装下所有规则」的形态——加载入口（`CLAUDE.md`）现在只负责 include，制度只在本文件，命令语义只在 `sop/**`。
+>
+> **扁平单项目仓**（只有一个 git 仓、没有 PB、没有子项目）可以把带「可选」「编队形态」标记的段落整段跳过，不影响其余规则成立。
+
+---
+
+## 规则范围与真相层级
+
+- 本文件是公共制度的 canonical 真相源。`CLAUDE.md`、`AGENTS.md` 及任何启动 prompt 只能**加载或指向**它，不得复制改写其中的规则。
+- 被管项目的本地 `ORCHESTRA.md` 保存该项目独有的事实、目录、部署铁律和接手入口。进入项目仓工作时，必须先完整读取本文件，再完整读取项目仓自己的那份。
+- `sop/**` 保存各管理命令的 canonical 语义；`.claude/commands/**` 与 `.agents/skills/**` 只能**并列薄映射**这些语义，不能复制改写制度。同一条规则出现在两处时，以 `sop/**` 为准。
+- `docs/ai-workflow/workflow.md` 是**地图**，不是第二份规则；两者不一致时以本文件为准。
+- 历史对话、会话 JSONL/UUID、thread ID 或运行时自带的 native resume 只能作为**可选考古材料**，不能作为任务身份、board、handoff、closeout 或继续工作的前置条件，也不能跨运行时转换。
+
+**为什么要有真相层级**：规则散在 N 个文件里各写一遍，改一处就会漏三处，最后每个会话读到的是不同版本的制度。收敛成「一份 canonical + 若干薄指针」之后，改规则只改一处，指针天然跟随。
+
+## 每次会话开头
+
+先确认 tmux session 名、canonical 工作区、当前 Git root、派单人和逐文件边界，然后按顺序执行：
+
+1. 完整读取当前 Git root 的 `ORCHESTRA.md`；项目仓会话同时完整读取编队根的那份。
+2. 读取公共层与当前项目层的 `pending_tests.md`，确认有没有本任务应处理或**不得误清**的待测项。
+3. 读取公共层与当前项目层 `resume_here.md` 最上方相关未完成项；没有就跳过。
+4. 读取公共层与当前项目层 `pending_questions.md`，识别会改变实现方向的 blocker。
+5. 需要更深上下文时，再读项目 handoff、decisions、报告与 `known_pitfalls.md`；`claude_changes.md` 是**只写不默认读**的历史档。
+
+读完后用几句话说明上次做到哪里、待测、待决问题和本次边界。不要依赖旧对话标题或 native resume；**状态文件和 Git/tmux 事实才是连续性来源**。直接用户授权或管家/PB 已确认的 bounded assignment 视为计划已获确认；否则改代码前先给出改动计划。
+
+## 两层状态与路由
+
+`docs/ai-workflow/` 根是**公共层**；`docs/ai-workflow/<project>/` 是**项目层**。项目仓内的 `docs/ai-state/` 可作为同一项目状态的入口。状态只维护一份，不建立运行时专属 ledger。
+
+| 文件 | 触发与责任 | 路由 |
+|---|---|---|
+| `butler_decisions.md` | 管家每次拍板后立即 append；历史只追加不改写 | 公共层 |
+| `<project>-decisions.md` | 对应项目 PB/协调者在决定形成时 append | 项目层 |
+| `resume_here.md` | 执行者在任务中止、挂起或换手时立即写到**可直接接手**；完成时清理/闭环相关项 | 项目任务进项目层；基建进公共层 |
+| `pending_questions.md` | 发现需要用户、产品或外部账号拍板的问题时，**对话提问的同时**登记；解决后闭环 | 按问题归属路由 |
+| `pending_tests.md` | 本轮无法完成的真机、长跑或特殊环境验证由执行者登记；完成验证后更新/移除 | 按被测对象路由 |
+| `claude_changes.md` | 完成功能的执行者 append 结构化历史（文件名沿用历史，内容 provider-neutral） | 管家直派/独立任务写中央档；PB 派的 worker 写项目层，**不双写** |
+| `session_board.md` | 每个会话自注册，并在 commit、可验证里程碑、挂起和收工时 upsert | 公共层或对应项目板 |
+| `notifications.md` | 跨会话需要对方处理的事件由发起者通过既有工具留痕 | 公共层或项目层既有文件 |
+| `resource-ownership.md` | 共享稀缺资源（真机、模拟器、独占端口、外部账号等）所有权 canonical 台账，**唯一 writer 是调度者**，其余会话只读（可选，见「共享资源单账本」） | 公共层 |
+| `tasks/`（委托书账本） | 一任务一文件的《委托书》；语义见 `sop/任务代理人.md`（可选，见「任务代理人」） | 公共层放跨项目/系统本体任务；项目内部任务进项目层 |
+| handoff/report | 长任务、PB 换代、跨会话或上下文超出 resume 条目时，由当前执行者落盘 | 既有 handoff/report 路径 |
+
+**所有 worker 不分运行时，承担相同的 resume、pending、changes、board、handoff 与 commit 义务。** 不存在「某类 worker 默认只读 state、由 manager 验收后代写/代 commit」的第二层政策。管理决策文件仍只由其明确 owner 写；并行任务必须**逐文件互斥**。
+
+`claude_changes.md` 的统一条目结构：
+
+```markdown
+## YYYY-MM-DD — 功能标题
+
+### 新建文件
+- 文件路径：说明
+
+### 修改文件
+- 文件路径：改了什么
+
+### 设计要点
+- 关键实现细节
+
+### Bug 修复
+- 问题 → 修复方式
+```
+
+## 角色与所有权
+
+### 管家（butler）
+
+- 从现有 state、真实 tmux 和各目标 Git root **同步事实**，维护优先级、依赖和 owner，不以聊天记忆替代落盘证据。
+- 管理决定形成即写 `butler_decisions.md`；**不得攒到任务末尾批量补记**。
+- 派单前检查范围重叠、脏文件、独立 Git root、缺失决定与外部 blocker；每个 worker 只给**一个 bounded objective**，并列清允许/禁止路径、验收、停止条件和 handoff。
+- **不直接实现** tracked 实现或 SOP 变更；实现、语义 diff 复核和实质性测试均交给有界 fresh worker。worker 报告完成只表示**申请验收**。
+- 不 push/reset/clean 共享工作，不广泛 stage，不静默覆盖其他 worker；只有验收和必要状态维护完成后才回收 worker。
+
+### 项目管家（PB，可选，编队形态）
+
+- 维护项目 decisions、项目板、优先级和子 worker ownership；项目决定**当场 append**。
+- 不直接实现 tracked 实现或 SOP 变更；实现、语义 diff 复核和实质性测试均交给有界 fresh worker。
+- 子 worker 申请验收后，**委派独立 reviewer** 并评估其 diff/commit/tests 证据，把未完成触发器留在项目状态，再执行既有回收流程。
+- PB 换代依赖项目 handoff、decisions、resume、pending 和 Git 事实，**不依赖旧会话能否 native resume**。
+
+### 管家/PB 委派与验收红线
+
+这一段是整套制度里最硬的部分，全部按「必须/不得」执行，不得降级解释为建议或尽量。
+
+- 管家/PB 可直接执行的管理动作**仅限**：`.prompts` 写入、各自 decisions、state/board helper、派单、纠偏、验收决定和 `kill-worker`。除此之外的 tracked 实现或 SOP 写入**必须派 worker**。
+- 除用户显式 opt-out 外，实现 worker 对任务 owned 的 tracked 或 untracked 交付改动**必须先提交并以 commit SHA 申请验收**；申请时这些 owned 路径不得残留 staged、unstaged 或 untracked 内容，staged 区必须为空。无关的用户或其他 owner 的 untracked 不归本 worker 清理。
+- 管家/PB 必须**保持实现 worker 存活**，并另派一个**有界 fresh reviewer**；reviewer 必须以该 SHA 为对象独立完成 owned diff 的语义审查和相称的验证/测试命令，**不得验收未提交 worktree**，**实现 worker 不得自审**。
+- review 失败或要求修改时**退回原实现 worker**；原 worker 必须在已审 commit 基础上完成返工并**新增 follow-up commit，不得 amend/rewrite**，重新满足上述 clean gate 后再按新 SHA 复验。
+- 「管家/PB 独立核验」只指其**委派并评估**独立 reviewer 的证据，不授权其亲自重复常规语义 diff 审查或重跑完整测试。其直接只读工作限于：冷启动状态、ownership/路径边界、live/board 一致性、reviewer 证据完整性、决定冲突和精确 closeout 状态。
+- 冷启动必须查看 status/diff 以识别 ownership 和无关 dirty；这只是**有界分诊**，不是实现语义审查。只有 reviewer 证据缺失、内部矛盾或与另一 reviewer/当前状态冲突时，管家/PB 才可说明具体缺口并做**最小定点 spot-check**。
+- 纯只读 reviewer 只有在**完全不修改 tracked 文件**时，其报告才无需再派 reviewer。reviewer 一旦修改任何 tracked 文件，即转为 implementer，其改动必须由另一名独立 reviewer 复核。
+
+**为什么要这么严**：「自己写完自己说没问题」是多 worker 系统里最容易发生、也最难事后发现的失效。把「实现」与「判定」钉死在两个互不隶属的上下文里，再用 commit SHA 把审查对象固定成不可变快照，才能让验收结论可复现、可追责。
+
+### 协调文本语言一致性
+
+- 管家/PB **新生成或本次更新**的协调文本必须使用团队统一的协调语言（`${COORD_LANG}`，`init.sh` 可配，默认跟随你自己填的偏好）。
+- 覆盖范围至少包括：派单 prompt/brief、纠偏消息、reviewer brief、handoff、验收说明，以及同类 state/board 摘要。
+- 只有命令、路径、代码标识、CLI flag、配置键、正则、外部原文、协议字段和必须精确匹配的 literal token 可以保留原语言；这些内容的**外围说明**仍必须使用协调语言。
+- 此规则只约束今后新生成或本次更新的文本，**不追溯批量翻译历史档案**。
+
+### Worker
+
+- 开工先检查边界与 dirty；**只修改明确 owned 路径**，保留所有无关 staged/unstaged/untracked 内容。
+- 到达里程碑即落盘可恢复状态并按 Git 纪律 commit；任务产生 owned 交付改动时，必须在**申请 review 前**完成首次 commit。
+- 交付型 untracked 必须纳入 commit；临时或过程文件必须按任务约定清理，或依据明确规则/用户授权 ignore 或外置，**不得把未分类 untracked 留给 manager/reviewer**，也不得等 review 后再首次 commit。
+- 范围扩大、同文件冲突、破坏性操作、缺产品决定或外部账号时**停止**，准确报告给派单人。
+- handoff 必须包含：结果、实际修改文件、精确检查及输出摘要、剩余风险/blocker、逐条验收状态、无关 dirty；**不得自毁 tmux session**。
+
+### 任务代理人（AGENT，可选高级用法）
+
+任务代理人是**用户在单个任务上的代理**。是否为某任务配置 AGENT 由用户逐任务决定。
+
+- 依据用户确认的《委托书》拆里程碑、向管家/PB 提派单/回收（含验收提请）请求、**直接指挥并接收本任务 worker 汇报**、协调依赖并按约升级用户。
+- **四条红线**：① 不亲自实现（唯一可写文件是自己的委托书维护段）；② 不亲自派单/回收（一切经管家/PB 准入执行，受理方只审 writer 冲突、资源、优先级与安全红线）；③ 不扩大委托（加项、延期、DoD 变更只能提议，批准权在用户）；④ 不决定验收（验收决定与 reviewer 委派仍在管家/PB，reviewer 的对照物是委托书 DoD 与加项记录）。
+- **直接指挥**：配了 AGENT 的任务，任务内容由 AGENT 直接向本卡 worker 下达——作业顺序、证据门、推进与停止条件、放行、用户直令转达都不再逐条经管家/PB 中转；本卡 worker 的任务内容**只向 AGENT 汇报**，管家/PB 不得向其下达任务级指令、索取任务进度或复审 AGENT 的任务排序。
+- 对 AGENT 而言**管家/PB 是派单与回收工具**：两者之间只同步「派单请求」与「回收请求」两类票据。管家/PB 保留且仅保留四类介入面——派单、回收、资源 grant 与冲突裁决、reviewer 派单与验收路由，外加明确安全红线可随时叫停。
+- **AGENT 对管家的唯一主动义务**：某动作会影响其他任务或共享主机时，必须先向管家做一次**跨任务安全知会**（是知会不是请示；管家是唯一持全局在飞视图的位置）。
+- **立项共创与任务代理分离**：委托书由用户全程参与、由立项调研 worker 逐段共创产出，调研 worker **不转任**；管家/PB 持确认后的委托书另派 fresh AGENT 冷读上岗。
+- 会话命名使用末尾保留代号 `-AGENT`，基名必须带归属前缀（项目内 `<proj>-<task>-AGENT`、系统本体 `sys-<task>-AGENT`、跨项目 `cross-<task>-AGENT`；task-id = 基名剥 `-AGENT`），经标准派单派出并接受全套监督。
+- canonical 语义在 `sop/任务代理人.md`；委托书路由见「两层状态与路由」`tasks/` 行。
+
+**为什么需要这一层**：管家的上下文装的是「哪些任务在飞、要不要人拍板」，装不下任何单个任务的完整意图。任务复杂到「每个里程碑都要回头问用户这算不算达标」时，与其让管家反复在任务内部做代理判断，不如给这个任务配一个只装它一件事的代理人，把用户的意图一次性写进委托书，之后由它对着 DoD 逐条推进。管家因此回到纯调度位置。
+
+> 同一文件同一时段**只有一个 writer**。进程内子代理适合冷入口、过程长但结论短、无需跨会话状态的只读或独立子任务；需要 board 可见、长结论、跨会话通信或独立文件 ownership 的工作使用 tmux worker。
+
+## 工作生命周期
+
+### 开始与执行
+
+1. 读规则和状态，确认目标、owner、依赖与验收。
+2. 运行目标 Git root 的**只读** status/diff，记录无关 dirty。
+3. 给出简短计划；已获直接授权或 bounded assignment 后实施。
+4. 每个可验证里程碑运行相称检查，更新必要的 resume/pending/board/changes，并按白名单 commit。
+5. 等待、阻塞或换手时，把「做到哪、卡在哪、下一步、owned dirty、验证状态」写进现有 state/handoff；**新的会话应能只靠这些文件继续**。
+
+### 显式收工
+
+收尾只由用户或派单人**显式输入 `/收工` 或 `/done`** 触发；「先到这」「收工了」「明天继续」等口语**不触发**（语义猜测的误触发/漏触发两头都坑）。触发后必须完整执行 `sop/收工.md` 的现行 8 步语义，任何运行时都不能跳步：
+
+1. 复核任务边界和实际 diff。
+2. 更新 changes/工作日志。
+3. 检查并闭环或写入 resume。
+4. 检查并闭环 pending questions/tests。
+5. 运行相称测试并报告未测项。
+6. 刷新 session board/notifications。
+7. 只对白名单 owned paths 执行必要 commit。
+8. 向**实际派单人**报告并等待其验收、回收；**worker 不自 kill**。
+
+PB 子 worker 按项目 PB 流程 report + 项目 changes + 等 PB 回收；不因入口不同而免除状态、测试、commit 或 handoff 义务。
+
+## Git 与 commit 纪律
+
+- 编队根与每个被管项目是**独立 Git root**；Git 操作必须在目标仓根执行，跨仓文件不能放进同一 commit。
+- 交付文件的 stage **永远列显式 owned 白名单路径**；禁止 `${GIT_WRAPPER} add .`、`${GIT_WRAPPER} add -A`、广泛 stage 或手工顺带提交他人的 state/dirty。下述工作流元数据 sweep 是唯一系统管理例外。
+- 本轮有 owned 交付改动（**包括新建的 untracked 文件**）时，在回复结束前给出 commit 计划并落 commit。用户明确要求暂不 commit/统一 commit/自行 commit 时才 opt out；**「等待 manager/reviewer」不是 opt-out**。opt-out 只免除当前 worker 的 commit 动作，不把未提交 worktree 变成可验收对象；需要 review 时必须等这些改动形成 commit SHA。
+- commit message 使用 `type: 描述`（type: feat / fix / refactor / docs / chore / style / test）；同主题文件合并，无关主题拆分。**commit 失败立即报告，不自动 amend、绕过或换姿势重试。**
+- commit author 由用户的 git config 决定；worker **不得改写作者身份**。
+- 保留 branch、stash、worktree、untracked source 与 dirty。**未经明确授权不得 reset、clean、prune、fetch、pull、force push、改写历史或删除运行数据。**
+- 工作流元数据（`butler_decisions`、`session_board`、`notifications`、两层 `claude_changes`）改动**只 Edit 不单独 commit**，等下次任何业务 commit 自动 sweep 携带；board 与 state helper 均为 Edit-only。命令行显式路径仍表示执行者的 owned 交付白名单，但工具可以同时更新当前 session 的 board 行，并自动 stage 内置 workflow metadata allowlist。该附加行为属于**系统管理的共享 ledger 例外**，以 `Workflow-Sweep` trailer 留痕，不视为替其他 worker 提交文件；即使共享元数据中含其他会话的并发记录，所有 worker 也必须接受，不得仅因此拒绝提交。
+- **该例外只覆盖内置 workflow metadata allowlist**，不授权扩大到 allowlist 外的业务、状态或其他 dirty。提交前 staged 区已有内容，或工具准备加入 allowlist 外文件时，必须停止；提交后必须回报 commit 的 exact files、trailer、push 结果和剩余 owned dirty。
+- commit 时检查会话任务是否**完全偏离**；只有主题已切换成另一件事才建议新 session，正常范围扩展不算偏离。
+
+## Board、命名与连续性
+
+board 主键使用**稳定的任务/session 基名**；运行时可变后缀（如监督 daemon 的 `-L<n>-F<n>` trust/freq 后缀）会随自适应降频**漂移，不是任务真相**（档位细节见 `docs/reference/orchestra-internals.md`）。
+
+开新任务（非接续 `resume_here.md` 既有条目）时必须先把 session 重命名为稳定任务基名（`/rename`，或其他运行时的等价重命名）：当轮未完成也能按基名在会话列表找回，完成时写入 resume/board 记录；接续既有任务则沿用原基名不改。备注记录任务摘要、owner、分支/worktree 或 blocker，**不写 native thread/JSONL 作为恢复凭据**。
+
+board 行使用五列：`Session 名 | 当前任务 | 最后活跃 | 状态 | 备注`。已有行更新后四列；新行插入活跃区；完成行搬到历史区。**所有时间现场取值。**
+
+状态值：🟢 active、🟡 等用户、🔴 待收工、⚫ blocked、⚪ 已完工。会话开始、commit、可验证里程碑、挂起与收工均 upsert；完成项移历史区。板操作使用 `board` 单入口（`board register` / `board refresh` / `board move-history` / `board set-summary` 子命令）与 `worker-finalize-board` 等工具。
+
+**继续旧任务的默认路径是 fresh session**：读取根/项目 `ORCHESTRA.md`、相关 handoff/decisions、resume、pending 与 Git 事实后接手。native resume 可在同一运行时偶尔用于考古或便利，但**失败不构成 blocker**，也不改变 state/board identity。
+
+## 共享资源单账本（可选）
+
+多个任务争抢同一件**独占物**（真机、模拟器、独占端口、外部账号、需要串行的部署位）时，把所有权收敛成**一个 canonical 台账 + 一个唯一 writer**：
+
+- 台账文件 `resource-ownership.md` 记每个资源的 `current`（当前 owner 或 `FREE`）与 `FIFO`（等待队列）。
+- **唯一 writer 是调度者**，其余会话只读。申请、grant、release 与排队一律**向调度者提出**，不建立第二账本、不自行改写台账。
+- grant 是**整资源区间**，不是逐动作 token：拿到就在边界内自治，用完 **safe release**（明确回报本区间做了什么、有没有留下运行态）。
+- 队列**先到先得**；释放时同一原子更新里晋升下一位，不留可被抢占的中间 `FREE` 窗口。
+- 传输通道（ssh/转发）与**资源本身**分开：共享 transport 不是独占资源，不需要 grant；独占的是那台设备/那个端口。
+- 台账里**永不写入**凭据、原始日志、设备唯一标识等敏感值。
+
+**为什么有效**：没有单账本时，「谁在用这台设备」只存在于某个会话的上下文里，一旦那个会话被压缩或收工，下一个 worker 就会在别人正用的设备上动手。把它变成文件 + 单 writer 之后，冲突在申请阶段就被拒绝，而不是在设备上撞车。**不需要独占资源的项目可完全忽略本段。**
+
+## 时间、路径与安全
+
+- 所有带时间的 state/board/notification/decision 写入必须**现场取得本地时间**；canonical 取时命令是 `TZ=${TZ_SPEC} date '+%Y-%m-%d %H:%M'`。
+- **取时必须自检偏移**：`TZ=${TZ_SPEC} date '+%Y-%m-%d %H:%M %z'` 的 `%z` 必须是 `${TZ_OFFSET}`；一旦看到 `+0000`（而你并不在 UTC）就视为**取时失败**，停止写入并上报，不得把该值写进任何 state/board/decision。
+- `${TZ_SPEC}` 使用 **POSIX 固定偏移写法**（符号与偏移相反：`CST-8` 表示 UTC+8），它**不查 zoneinfo 文件**，因此在宿主和缺 tzdata 的容器里都恒定输出正确偏移。以下两种写法**出错时不报错、只静默回退 UTC**，禁止在新写入中使用：① 依赖 `TZDIR` 指向某个挂载路径（该路径在直跑宿主上可能不存在）；② 裸 `TZ=Asia/Shanghai` 这类**地区名**写法（缺对应 zoneinfo 的镜像会静默给出 `+0000`）。历史文件中已写入的时间戳保持原样，不追溯改写。
+- 写入前以当前 canonical 工作区和 `git rev-parse --show-toplevel` **确认目标**，不靠字符串猜仓。工具或容器可能呈现同一文件的不同挂载路径。
+- 执行进程可能直接运行在宿主，也可能运行在容器中；**provider 名不等于执行位置**。任何会话都必须从实际 cwd、mount、Git root 和可用命令**发现**当前环境，禁止写死「某 provider = 宿主、某 provider = 容器」的映射。
+- 构建产物、依赖缓存、virtualenv、模型权重和 runtime registry 都是**运行态**；遵守项目本地 `ORCHESTRA.md` 的保管/部署铁律。
+- 改监督 daemon / 派单 / board 等运行时核心后，**存量 daemon 仍在跑旧代码**，必须重启才生效（pidfile 类改动尤其如此）。
+- **不读取凭证**，不把历史会话 ID 当另一运行时的 ID，不对未授权外部系统做写操作。
+
+## 现有公共工具语义
+
+| 工具 | 语义 |
+|---|---|
+| `tspawn` | 以项目/cwd、任务名和 prompt 启动 fresh manager/PB/worker，并注册既有监督/board 事实 |
+| `tpush` / `talk` | 向精确目标可靠投递长/短补充，保留来源校验与审计 |
+| `look` | 只读查看精确 session 状态 |
+| `approve` | 只读代批其他 session 的运行时权限确认框 |
+| `kill-worker` | 派单人验收后回收 tmux 并把 board 搬历史 |
+| `revive` | 便利救活既有运行时会话；失败不构成 blocker，不作为恢复前置（默认仍 fresh session 接手） |
+| `${GIT_WRAPPER}` | 独立 Git root 的安全读写、白名单 commit 与既有 push 闸门 |
+| state/board helpers | 在现有单一 ledger 中 append/upsert，**不建立新账本** |
+
+启动命令是**部署配置**，不是第二套 provider 工作流。可靠 prompt transport（UTF-8/NUL 处理、byte/hash 校验、tmux buffer、bracketed paste、提交确认）属于上述公共工具的**实现细节**；不得用另一套 registry、thread gate 或 resume policy 替代它们。
+
+## 参考层
+
+本文件是每个会话开局必吃的**固定成本**，正文只留**改变每一轮行为**的规则。工具全表、daemon 档位表、机制细节这类「查一次用一次」的内容沉到参考层——**新会话不默认读，需要时 grep**：
+
+- `docs/ai-workflow/workflow.md`：生命周期和文档地图。
+- `sop/**`：各管理命令 canonical 语义；`.claude/commands/**` 与 `.agents/skills/**` 是并列薄入口。
+- `docs/reference/tool-index.md`：工具索引。
+- `docs/reference/orchestra-internals.md`：监督 daemon、Git 与历史机制细节。
+- `docs/ai-workflow/known_pitfalls.md`：域特定坑点，需要时 grep。

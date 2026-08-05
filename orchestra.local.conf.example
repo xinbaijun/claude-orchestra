@@ -57,6 +57,19 @@
 # install.sh 往哪装薄壳 launcher。默认 /usr/local/bin
 #ORCH_BIN_DIR="/usr/local/bin"
 
+# ── 协调文本统一语言 ───────────────────────────────────────────────
+# 管家/PB/AGENT 新生成的 brief、纠偏、handoff、验收说明用哪种语言。
+# 命令/路径/代码标识/CLI flag 等 literal token 不受此约束。默认 中文
+#ORCH_COORD_LANG="中文"
+
+# ── 取时与偏移自检 ─────────────────────────────────────────────────
+# POSIX 固定偏移写法，符号与偏移相反：LOC-8 → +0800、LOC+5 → -0500。
+# 不查 zoneinfo，宿主与缺 tzdata 的容器里恒定。init.sh 按本机偏移自动生成。
+# ⚠️ 别改成 Asia/Shanghai 这类地区名：缺 zoneinfo 时它静默回退 UTC，不报错。
+#ORCH_TZ_SPEC="LOC-8"
+# 期望偏移。设了就每次取时自检，不匹配即 fail closed（orch_now 返回 1）。
+#ORCH_TZ_OFFSET="+0800"
+
 # ── 启用示例（多实例部署：编队仓管一个外部项目仓）───────────────────
 #ORCH_PROJECT_NAME="acme-app"
 #ORCH_WORKSPACE="/srv/repos/acme-app"

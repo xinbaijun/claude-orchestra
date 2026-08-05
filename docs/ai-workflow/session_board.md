@@ -9,7 +9,7 @@
 > **规则**：
 > - 每个活着的对话占一行，用 `/rename` 的会话名做主键
 > - **Session 名 ASCII 单一主键**：Claude `/rename` 名 ≡ tmux session 名 ≡ 本表 Session 字段。小写英文 + 短横线 2-4 词。中文 / 大写不行（tmux 命令行处理非 ASCII 经常炸）
-> - **管家 / 派单**禁止编辑 session_board（硬约束）；新对话起来后自注册（CLAUDE.md「会话开头主动注册」段强制）
+> - **管家 / 派单**禁止编辑 session_board（硬约束）；新对话起来后自注册（ORCHESTRA.md「会话开头主动注册」段强制）
 > - 写入触发：执行 commit / `/catchup` / `/done` / 用户主动 `/rename` 后第一次 Claude 回复
 > - 读取触发：`/butler` Step 1 必读；用户随时翻
 > - 完工对话（`/done` 走完 + resume_here 没残留）从「活跃对话」段移到「历史活跃」段，**不删除**

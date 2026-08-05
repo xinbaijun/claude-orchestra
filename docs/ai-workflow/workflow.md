@@ -1,13 +1,13 @@
 # Claude 协作工作流总览
 
-> 本文件是工作流的**地图**，不是规则本体。规则本体在 `CLAUDE.md`。
+> 本文件是工作流的**地图**，不是规则本体。规则本体在 `ORCHESTRA.md`。
 >
 > **谁需要读：**
 > - `/butler` 启动时必读（Step 1），确保管家清楚整个机制
 > - 新加入项目的 Claude 对话可以读这里快速理解整体设计
 > - 用户随时翻阅，快速回忆整个流程
 >
-> **更新原则：** 如果工作流真的变了，更新本文件 + 同步更新 `CLAUDE.md` 中的规则段。两者不一致时，**以 `CLAUDE.md` 为准**。
+> **更新原则：** 如果工作流真的变了，更新本文件 + 同步更新 `ORCHESTRA.md` 中的规则段。两者不一致时，**以 `ORCHESTRA.md` 为准**。
 
 ---
 
@@ -101,7 +101,7 @@ Claude 等输入（权限 / 闲置）
 
 | 顺序 | 文件 | 干什么 |
 |---|---|---|
-| 1 | `CLAUDE.md` | 规则真相 |
+| 1 | `ORCHESTRA.md` | 规则真相 |
 | 2 | `docs/ai-workflow/pending_tests.md` | 该测但还没测的 |
 | 3 | `docs/ai-workflow/resume_here.md` | 上次没干完的，最上面那条 |
 | 4 | `docs/ai-workflow/pending_questions.md` | 还没答的问题 |
@@ -122,19 +122,22 @@ Claude 等输入（权限 / 闲置）
 
 ---
 
-### 阶段 3 — 中场补漏（可选） `/catchup`
+### 阶段 3 — 里程碑落盘（无独立命令）
 
-工作对话改完代码后**容易忘 commit / 待测 / 待答**，用户随时打 `/catchup`：
+工作对话改完代码后**容易忘 commit / 待测 / 待答**。这件事不再有独立的 `/catchup` 命令，
+而是并进「每个可验证里程碑」的常规动作：
 
 ```
-Step 1   执行 commit（动了代码就 commit 落地，不只给建议）
-Step 1.5 upsert session_board.md 自己那行
-Step 1.6 append notifications.md（commit 真有落地才推；让管家及时收到 worker 进展）
-Step 2   列候选的待测项（让用户决定要不要登 pending_tests.md）
-Step 3   列候选的待答问题（让用户决定要不要登 pending_questions.md）
+运行相称检查 → 按白名单 commit → upsert session_board 自己那行
+→ 该登的待测登 pending_tests / 该问的问题登 pending_questions
+→ 等待、阻塞或换手时，把「做到哪、卡在哪、下一步、owned dirty、验证状态」写进 resume/handoff
 ```
 
-不动 resume_here / 变更日志 —— 那些是 `/done` 才碰。
+判据是**新的会话应能只靠这些文件继续**。
+
+> **为什么退役 `/catchup`**：它做的是 `/done` 前几步的一个不完整子集，于是两头不靠——
+> 想收尾的人打了它还得再打 `/done`，只想 commit 的人不需要走一个 3 步流程。
+> 把「里程碑落盘」写成常规纪律比包装成命令更管用。
 
 ---
 
@@ -144,7 +147,7 @@ Step 3   列候选的待答问题（让用户决定要不要登 pending_question
 
 - 用户显式打 **`/done`**（或中文别名 `/收工`）。口语结束话语一律不触发，不做语义猜测——最多回一句「要收尾请打 /done」然后待命。
 
-**强制走 8 步**（详见 `.claude/commands/done.md`）：
+**强制走 8 步**（详见 `sop/done.md`）：
 
 ```
 0. （推荐）worker-closeout-scan 前置摸排
@@ -164,19 +167,27 @@ Step 3   列候选的待答问题（让用户决定要不要登 pending_question
 
 ```
 ${PROJECT_ROOT}/
-├── CLAUDE.md                              ⭐ 规则入口（工作流真相在这）
+├── CLAUDE.md                              ⭐ 薄加载入口（只 include，不定义规则）
+├── ORCHESTRA.md                           ⭐⭐ 公共制度 canonical（工作流真相在这）
+├── PROJECT.md                             项目自己的事实（技术栈/目录/铁律/坑）
+│
+├── sop/                                   ⭐ 各命令 canonical 语义（真身）
+│   ├── done.md                            8 步收尾
+│   ├── butler.md                          管家 5 段只读总结
+│   ├── dispatch.md                        6 步派单（仅管家）
+│   ├── dispatch-prep.md                   chore-runner 侧摸排起 prompt
+│   ├── peek.md                            4 步巡视（仅管家）
+│   ├── revive.md                          救活已 kill 的 worker
+│   ├── project-butler.md                  项目管家（PB）专属 SOP
+│   ├── project-closeout.md                PB 阶段收工（整项目封存）
+│   ├── task-agent.md                      任务代理人（AGENT）专属 SOP
+│   └── chore-monitor.md                   小活监督员（Pattern 5 轨 A）
+│
 ├── .claude/
 │   ├── settings.json                      Notification hook + 通用 allow rules
 │   ├── settings.local.json                项目个人配置（.gitignore，init.sh 生成）
-│   └── commands/
-│       ├── done.md / 收工.md              /done 命令的 8 步收尾 SOP
-│       ├── butler.md / 管家.md            /butler 命令的 5 段摘要
-│       ├── dispatch.md / 派单.md          /dispatch 命令的 6 步派单 SOP（仅管家）
-│       ├── peek.md / 巡视.md              /peek 命令的 4 步巡视 SOP（仅管家）
-│       ├── catchup.md / 盘点.md           /catchup 命令的 3 步中场补漏
-│       ├── daily.md / 日报.md             /daily 命令的 4 步日报
-│       ├── project-butler.md / 项目管家.md /project-butler 项目管家（PB）专属 SOP
-│       └── 项目收工.md                    PB 阶段收工（整项目封存）SOP
+│   └── commands/                          薄壳入口（中英双语，全部指向 sop/ 真身）
+├── .agents/skills/                        并列薄入口（其它运行时用，同样指向 sop/）
 │
 ├── orchestra.local.conf                   每台部署差异参数（init.sh 生成，不入 git；样例 .example）
 ├── scripts/                               工具链源码（重装 → `bash scripts/install.sh` 一键恢复）
@@ -190,6 +201,9 @@ ${PROJECT_ROOT}/
 │   └── work_log                           git log dump 工作日志原料
 │
 └── docs/
+    ├── reference/                         参考层（不默认读，需要时 grep）
+    │   ├── tool-index.md                  工具全表
+    │   └── orchestra-internals.md         daemon 档位 / transport / Git 机制细节
     └── ai-workflow/                       AI 协作基础设施（流程状态物化）
         ├── README.md                      目录索引
         ├── workflow.md                    本文件（工作流总览）
@@ -201,6 +215,7 @@ ${PROJECT_ROOT}/
         ├── butler_decisions.md            管家决策 audit trail（append-only）
         ├── claude_changes.md              变更历史档（只写不读，changes-append 写入）
         ├── known_pitfalls.md              域特定坑点库
+        ├── tasks/<task-id>.md             《委托书》账本（配了 AGENT 的任务才有）
         ├── <project>-decisions.md         各 PB 的项目内决策流（append-only，PB 项目才有）
         ├── <project>-PB-handoff.md        PB 换代交接底座（gen-pb-handoff 生成/刷新）
         └── <project>-claude_changes.md    项目层变更档（PB 派的子 worker 写）
@@ -214,8 +229,8 @@ ${PROJECT_ROOT}/
 | `resume_here.md` | 栈 | 任务中止时 | 任务完成时 | 不归档 |
 | `pending_questions.md` | 队列 | 对话里遇到时 | 答完勾掉，定期清 | 不归档 |
 | `pending_tests.md` | 队列 | 改完代码当场没法测 | 测过即删 | 不归档（事实由 git 见证）|
-| `session_board.md` | 表格 | 开头注册 + commit/catchup/done upsert | 完工搬历史活跃段 | 不归档 |
-| `notifications.md` | append-only 事件流（栈，新在上） | /done Step 7（仅完工）/ /catchup Step 1.6（仅 commit 落地） | 不修改过去条目 | 超 5000 行归档 |
+| `session_board.md` | 表格 | 开头注册 + commit / 里程碑 / 挂起 / done 时 upsert | 完工搬历史活跃段 | 不归档 |
+| `notifications.md` | append-only 事件流（栈，新在上） | /done Step 7（仅完工分支 `--notify`） | 不修改过去条目 | 超 5000 行归档 |
 | `butler_decisions.md` | append-only 事件流（栈，新在上） | 管家决策当下自己 Edit append（白名单例外；推荐 `stamp-append butler`） | 不修改过去条目 | 超 5000 行归档 |
 | `claude_changes.md` | append-only 历史档（**只写不读**，新在上） | /done Step 1（推荐 `changes-append central`） | 不修改过去条目 | 写入时超阈自动归档切片 |
 | `known_pitfalls.md` | 知识库 | 撞到坑事后写 | 修了挪「已不再相关」段（不删） | 不归档 |
@@ -224,15 +239,17 @@ ${PROJECT_ROOT}/
 
 ## 📐 强制规则速查
 
-CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
+ORCHESTRA.md 写死的强制行为，所有运行时的所有会话都遵守：
 
 | # | 规则 | 触发 | 后果 |
 |---|---|---|---|
-| 1 | **强制 /rename Step 0** | 新任务交接 prompt 必须把 `/rename <name>` 拎成独立 Step 0 | 不能塞标题行 |
-| 2 | **强制执行 commit** | 任何一轮有 Edit/Write/NotebookEdit 调用 | 回复结尾必走"💾 计划 commit" + 调 `${GIT_WRAPPER} add` + `${GIT_WRAPPER} commit -F -` 真的落地（不只给文字建议）；除非用户明示稍后统一 commit |
-| 3 | **会话名偏离检查** | 执行 commit 时 | 主题严重偏离 → 提议 rename 或 /done 新开 |
-| 4 | **session_board.md upsert** | 开头注册 + 每次 commit/catchup/done | 不写就触发 board 落后 |
-| 5 | **时间戳必须 date 取** | 任何带时间字段的写入前 | 跑 `date '+%Y-%m-%d %H:%M'`，禁止脑补 |
+| 1 | **强制 /rename Step 0** | 新任务交接 prompt 必须把 `/rename <name>` 拎成独立 Step 0 | 不能塞标题行；board 主键用剥后缀的稳定基名 |
+| 2 | **强制执行 commit** | 任何一轮有 owned 交付改动（含新建的 untracked） | 回复结尾必走"💾 计划 commit" 并真的落地；除非用户明示稍后统一 commit。**「等待 reviewer」不是 opt-out** |
+| 3 | **会话名偏离检查** | 执行 commit 时 | 主题**完全**切到另一件事才提议 rename / 新开；正常范围扩展不算偏离 |
+| 4 | **session_board.md upsert** | 会话开始 / commit / 可验证里程碑 / 挂起 / 收工 | 不写就触发 board 落后 |
+| 5 | **时间戳现场取 + 偏移自检** | 任何带时间字段的写入前 | 用 `orch_now`（或 `TZ=${TZ_SPEC} date '+%Y-%m-%d %H:%M'`）；`%z` 不等于 `${TZ_OFFSET}` 即取时失败，**停止写入并上报**，禁止脑补 |
+| 6 | **白名单 stage** | 每次 commit | 只列显式 owned 路径；禁止 `add .` / `add -A`；工作流元数据走 sweep 例外并附 trailer |
+| 7 | **实现者不自审** | 申请验收时 | 必须先 commit 并以 SHA 交独立 fresh reviewer；owned 路径不得残留未提交内容 |
 
 ---
 
@@ -244,11 +261,16 @@ CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
 | `/butler` | `/管家` | 进只读模式，看全局，给建议 | 1+5+建议+5 步 |
 | `/peek` | `/巡视` | **仅管家可用**。轻量看每个 worker 状态 | 4 步 + 板漂 check + butler_decisions batch commit |
 | `/dispatch <任务>` | `/派单 <任务>` | **仅管家可用**。标准化派单 | 6 步 |
-| `/catchup` | `/盘点` | 中场补漏，commit + 待测 + 待答 | 3 步 |
-| `/daily` | `/日报` | 跑 work_log 脚本，加工成工作日志 | 4 步 |
 | `/project-butler` | `/项目管家` | PB 专属 SOP（命名空间/派单回收/换代/上下文卫生） | SOP |
-| `/项目收工` | — | PB 阶段收工：清子 worker → 刷 handoff → 等真管家收 | 7 步 |
-| `/rename <name>` | — | CC 内置，改 session 名 | — |
+| `/project-closeout` | `/项目收工` | PB 阶段收工：清子 worker → 刷 handoff → 等管家收 | 7 步 |
+| `/task-agent` | `/任务代理人` | AGENT 专属 SOP（委托书/四红线/四票据/直接指挥） | SOP |
+| `/revive` | `/复活` | 救活已 kill 的 worker | SOP |
+| `/dispatch-prep` | — | chore-runner 侧摸排起 prompt | SOP |
+| `/chore-monitor` | — | 小活监督员（Pattern 5 轨 A，可选） | SOP |
+| `/rename <name>` | — | 运行时内置，改 session 名 | — |
+
+> `/catchup`（`/盘点`）与 `/daily`（`/日报`）已退役，理由见上方「阶段 3」与本文件末尾。
+> 所有命令的**真身在 `sop/`**；`.claude/commands/` 与 `.agents/skills/` 只是并列薄壳。
 
 ---
 
@@ -300,11 +322,12 @@ CLAUDE.md 写死的 5 条强制行为，所有工作 Claude 都遵守：
 | 坑 | 解 |
 |---|---|
 | 期待口语「收工/先到这」触发收尾 | 已废除语义触发（误触发/漏触发两头坑）。收尾**只认显式 `/done`** |
-| 旧对话不会 upsert session_board | 让它打一次 `/catchup`（或显式说「重读 CLAUDE.md」） |
+| 旧对话不会 upsert session_board | 显式让它重读 `ORCHESTRA.md`，或直接给它 `board register` 一行 |
 | 管家对话想动任何文件 | 拒绝；派 chore-runner（小修）或新开 worker（大活）。管家彻底只读 |
 | resume_here.md 全部条目灌进上下文 | 新对话先告诉 Claude 要做哪个，只取那一条作为工作上下文 |
 | slash command 中文名失败 | sshfs 偶发；用 ASCII 别名 |
-| workflow.md 和 CLAUDE.md 不一致 | 以 CLAUDE.md 为准；workflow.md 是地图，CLAUDE.md 是法典 |
+| workflow.md 和 ORCHESTRA.md 不一致 | 以 ORCHESTRA.md 为准；workflow.md 是地图，ORCHESTRA.md 是法典 |
+| ORCHESTRA.md 和 sop/ 不一致 | 命令语义以 `sop/` 为准；薄壳（`.claude/commands` / `.agents/skills`）永远不是真相 |
 | 多对话同时改同一个流程文件冲突 | 暂无文件锁，靠 Edit 工具"File modified since read"兜底重试 |
 
 ---
@@ -336,8 +359,8 @@ tool result 回流进调用方（占）。**agent 省「过程」不省「结论
 
 避免错觉，列出来：
 
-- **不解决：长对话注意力漂移**——只能靠显式 `/done` + CLAUDE.md 顶部自检护栏兜底
+- **不解决：长对话注意力漂移**——只能靠显式 `/done` + 规则层瘦身（正文只留改变每一轮行为的规则）兜底
 - **不解决：多对话真正并行修改同一文件**——靠管家定期检查，不靠系统层文件锁
-- **不解决：工作 Claude 在管家模式偶尔主动想动手**——靠 `.claude/commands/butler.md` 顶部硬约束 + 用户警觉
+- **不解决：工作 Claude 在管家模式偶尔主动想动手**——靠 `sop/butler.md` 顶部硬约束 + 用户警觉
 - **不解决：用户彻底不写文档**——这套系统的真相在文档里，没文档就没真相
 - **不解决：自动化开门礼时序故障**（cc 启动慢 / send-keys 错位）——tspawn 内置 poll 等就绪 + timeout；失败老实报，让用户切过去手动救场

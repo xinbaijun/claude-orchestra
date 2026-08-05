@@ -1,0 +1,6 @@
+interface:
+  display_name: "编队管家"
+  short_description: "只读全局总结与决策建议"
+  default_prompt: "使用 $orchestra-manager 按管家 SOP 给出全局只读总结。"
+policy:
+  allow_implicit_invocation: false

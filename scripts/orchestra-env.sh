@@ -53,3 +53,39 @@ ORCH_TEST_ACCOUNT="${ORCH_TEST_ACCOUNT:-}"
 
 # ── launcher 安装目录 ──────────────────────────────────────────────
 ORCH_BIN_DIR="${ORCH_BIN_DIR:-/usr/local/bin}"
+
+# ── 协调文本统一语言（管家/PB/AGENT 新生成的 brief/纠偏/handoff/验收说明）──
+ORCH_COORD_LANG="${ORCH_COORD_LANG:-中文}"
+
+# ── 时间戳取值：现场取时 + 偏移自检 ────────────────────────────────
+# 所有带时间的 state/board/decision 写入必须现场取真时间，禁止从聊天记录脑补。
+#
+# ORCH_TZ_SPEC 用 POSIX 固定偏移写法：`TZ=LOC-8` → `+0800`（符号与偏移相反，
+# 这是 POSIX 规定）。它**不查 zoneinfo 文件**，所以在宿主和缺 tzdata 的容器
+# profile 里都恒定输出同一偏移。
+#
+# ⚠️ 不要用地区名写法（`TZ=Asia/Shanghai`）：缺对应 zoneinfo 的镜像里它
+#    **不报错、只静默回退 UTC**，于是错误时间被安静地写进 state 文件，
+#    而这类错误事后极难发现。留空 = 用系统本地时区。
+ORCH_TZ_SPEC="${ORCH_TZ_SPEC:-}"
+# 期望偏移（如 +0800）。设了就在每次取时自检，不匹配即 fail closed。
+ORCH_TZ_OFFSET="${ORCH_TZ_OFFSET:-}"
+
+# orch_now [fmt] — 统一取时入口，默认 '+%Y-%m-%d %H:%M'。
+# 自检失败时只报错不输出时间并返回 1：调用方必须停止写入并上报，
+# 不得把可疑值写进任何 state/board/decision。
+orch_now() {
+  local fmt="${1:-+%Y-%m-%d %H:%M}"
+  local got_off
+  if [ -n "$ORCH_TZ_SPEC" ]; then
+    got_off=$(TZ="$ORCH_TZ_SPEC" date '+%z' 2>/dev/null)
+    if [ -n "$ORCH_TZ_OFFSET" ] && [ "$got_off" != "$ORCH_TZ_OFFSET" ]; then
+      echo "❌ 取时自检失败：TZ=$ORCH_TZ_SPEC 实得 $got_off，期望 $ORCH_TZ_OFFSET。" >&2
+      echo "   这通常意味着时区数据缺失导致静默回退。停止写入，不要把该时间写进任何 state。" >&2
+      return 1
+    fi
+    TZ="$ORCH_TZ_SPEC" date "$fmt"
+  else
+    date "$fmt"
+  fi
+}

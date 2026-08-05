@@ -1,0 +1,6 @@
+interface:
+  display_name: "编队收工"
+  short_description: "显式执行普通或 PB 项目阶段收工，并加载统一收工 SOP"
+  default_prompt: "使用 $orchestra-closeout 按统一收工 SOP 完成本次收工。"
+policy:
+  allow_implicit_invocation: false

@@ -6,7 +6,7 @@
 ## Step 0（先做，一步都别跳）
 
 1. `/rename acme-app-ml-pipeline-PB` —— 理由：今天没做完，明天能在会话列表搜回来；board / `talk` / `kill-worker` 都认这个基名（tmux 真名的 `-L1-F1` 后缀会漂，基名才是主键）。
-2. `/project-butler ml-pipeline` —— 进入项目管家模式，读专属 SOP（`.claude/commands/project-butler.md`）。
+2. `/project-butler ml-pipeline` —— 进入项目管家模式，读专属 SOP（`sop/project-butler.md`）。
 3. **Step 0.5 板注册**：立刻 upsert 根板 `docs/ai-workflow/session_board.md` 自己那行（🟢 active + `date '+%Y-%m-%d %H:%M'` 真时间 + 备注末尾 `; jsonl=<myjsonl 前 8 位>`）。
 
 ## 你的使命

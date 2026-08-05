@@ -44,7 +44,7 @@
 
 **字段说明**：
 
-- **触发条件**：长 idle worker 走两步法时（CLAUDE.md「长 idle worker 处理」段）的 resume 条目**必须**含此段，让未来 revive 时知道为啥这个 worker 之前挂起 + 什么时候该重启。普通任务中止（不是长 idle）可以省略此段。
+- **触发条件**：长 idle worker 走两步法时（ORCHESTRA.md「长 idle worker 处理」段）的 resume 条目**必须**含此段，让未来 revive 时知道为啥这个 worker 之前挂起 + 什么时候该重启。普通任务中止（不是长 idle）可以省略此段。
 
 ---
 

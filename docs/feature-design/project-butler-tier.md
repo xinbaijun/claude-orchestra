@@ -1,7 +1,7 @@
 # 项目管家（project-butler）层级 — 设计方案
 
 > **状态**：方案 + demo + 落地。用户拍板定位见 §0。
-> **关联**：`.claude/commands/dispatch.md`（派单红线）/ `scripts/tspawn` / `scripts/kill-worker`。
+> **关联**：`sop/dispatch.md`（派单红线）/ `scripts/tspawn` / `scripts/kill-worker`。
 
 ---
 
@@ -125,7 +125,7 @@ caller = tmux display-message -p '#{session_name}'   # 跟 board-sweep 同招
 | `talk` 通知 | **复用零改**（焊进 tspawn/kill-worker 调它） |
 | `scripts/tspawn` | **改**：加来源检验闸门 + PB 通知 + `--dry-run`（测试用） |
 | `scripts/kill-worker` | **改**：加 PB 调用者检测 + 通知 |
-| `.claude/commands/project-butler.md` | **新建**：项目管家专属 SOP |
+| `sop/project-butler.md` | **新建**：项目管家专属 SOP |
 | `dispatch.md` / `dispatch-prep.md` | 文档补一句"红线已脚本层强制 + 项目管家例外"（措辞，非逻辑） |
 
 ---

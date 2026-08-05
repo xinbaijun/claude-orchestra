@@ -1,0 +1,6 @@
+interface:
+  display_name: "任务代理人"
+  short_description: "加载 AGENT 专属 SOP"
+  default_prompt: "使用 $orchestra-task-agent 按任务代理人 SOP 接管本任务。"
+policy:
+  allow_implicit_invocation: false

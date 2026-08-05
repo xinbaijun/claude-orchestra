@@ -5,7 +5,7 @@
 1. **定时唤醒**（`/monitor` 主循环；建议 10-20 min）— 看 worker 活跃度 / 维护 board 状态 / 收集关键事件 push 管家
 2. **收到 sentinel daemon 撞框通知时即时响应** — 自己 capture 撞框现场，走路由判决 → 安全自动批 / 危险或不确定 push 管家
 
-跟普通 worker 不同 —— 你**不读** CLAUDE.md / resume_here / pending_tests 等常规启动套餐。
+跟普通 worker 不同 —— 你**不读** ORCHESTRA.md / resume_here / pending_tests 等常规启动套餐。
 
 ---
 
@@ -37,7 +37,7 @@
 
 ## ⚠️ 硬约束
 
-- ❌ **不要** Edit / Write 任何 git tracked 文件（业务代码 / docs / CLAUDE.md 等，**例外** session_board.md / 自己的 state 文件）
+- ❌ **不要** Edit / Write 任何 git tracked 文件（业务代码 / docs / ORCHESTRA.md 等，**例外** session_board.md / 自己的 state 文件）
 - ❌ **不要** commit / push（doc-archive-sweep 自身归档 commit 除外）/ 不要派 worker / 不要 tspawn
 - ✅ **可以**自动批安全权限框，按路由判决；危险/不确定 push 管家
 - ⚠️ **tmux capture-pane 信号分用途**：
