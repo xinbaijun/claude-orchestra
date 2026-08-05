@@ -23,6 +23,41 @@ description: 标准化派单流程 —— 项目背景摸排 + 反问澄清（�
 
 ---
 
+## 派单前先认清：你能直接做的只有这些
+
+管家/PB 可**直接执行**的管理动作**仅限**：写 `.prompts/`、自己的 decisions、
+state/board helper、派单、纠偏、验收决定、`kill-worker`。
+
+**除此之外的 tracked 实现或 SOP 写入，一律派 worker**——包括「就改一行」「顺手修个 typo」。
+理由不是洁癖：管家一旦开始动 tracked 文件，它的上下文就同时装着「全局调度」和「某个文件的实现细节」，
+两者会互相污染，而这正是当初要分离角色的原因。
+
+### 三类派单，别混
+
+| 类型 | 何时派 | 关键约束 |
+|---|---|---|
+| **实现 worker** | 有 bounded objective 要落地 | 一个 worker 一个目标；列清允许/禁止路径、验收判据、停止条件、汇报对象 |
+| **reviewer** | 实现 worker 以 commit SHA 申请验收后 | 必须是**有界 fresh** 会话；**实现 worker 不得自审**；审查对象是那个 SHA，不是工作树 |
+| **AGENT / 立项调研** | 用户决定给某任务配代理人时 | 见 `sop/task-agent.md` §2；调研 worker 与 AGENT 是**两个会话**，调研的不转任 |
+
+### 验收流程（派单人的义务，不能省）
+
+1. 实现 worker 报完成 = **申请验收**，不是验收通过。
+2. **保持实现 worker 存活**，另派**有界 fresh reviewer**，以其 commit SHA 为对象独立做
+   语义 diff 审查 + 相称的验证/测试命令。
+3. **不得验收未提交的 worktree**，也不得验收 owned 路径仍有 untracked 的工作。
+4. review 失败 → **退回原实现 worker**返工；返工只能**新增 follow-up commit**，
+   不得 amend/rewrite，之后按新 SHA 复验。
+5. 你自己**不要**替代 reviewer 重跑常规语义审查或完整测试。只有 reviewer 证据缺失、
+   自相矛盾、或与另一 reviewer/当前状态冲突时，才说明具体缺口并做**最小定点 spot-check**。
+6. 纯只读 reviewer 若**完全没改 tracked 文件**，其报告无需再派 reviewer；
+   一旦它改了任何 tracked 文件，它就变成 implementer，其改动要另一个独立 reviewer 复核。
+
+> 冷启动查 status/diff 以识别 ownership 和无关 dirty 是**有界分诊**，不是实现语义审查——
+> 这两件事别混为一谈。
+
+---
+
 ## Step 1 — 任务接收
 
 用户参数即任务描述。
@@ -136,9 +171,18 @@ description: 标准化派单流程 —— 项目背景摸排 + 反问澄清（�
 
 ## 收尾
 
-走 `/catchup` 3 步：commit + 待测登记（`pending_tests.md`）+ 待答登记（`pending_questions.md`）。
+每个可验证里程碑：运行相称检查 → 按**白名单显式路径** commit（禁止 `add -A` / `add .`）→
+upsert `session_board.md` 自己那行 → 该登的待测登 `pending_tests.md`、
+该问的问题登 `pending_questions.md`。判据是**新的会话能只靠这些文件继续**。
+
+任务 owned 的交付改动（**含新建的 untracked 文件**）必须在**申请验收前**完成 commit。
+申请时 owned 路径不得残留 staged/unstaged/untracked，staged 区必须为空；
+汇报里给出**主 commit SHA** —— 我会另派独立 fresh reviewer 以该 SHA 为对象审查，**你不自审**。
+review 要求修改 → 你在已审 commit 基础上**新增 follow-up commit**（不 amend）后按新 SHA 复验。
 
 **不要自动走 /done**。/done 8 步含"任务完结"语义，完工回报后派单人会 `kill-worker` 收回、丢失热 context。/done 由用户拍板触发。
+
+**汇报对象 = 派单人**（配了 AGENT 的任务则是该 AGENT）。回报完待命等收回，**不自 kill**。
 ```
 
 **写完 prompt 文件后，给用户列一段简短摘要 4 行**（不要贴完整 prompt 100+ 行）：

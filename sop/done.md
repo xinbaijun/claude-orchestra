@@ -118,10 +118,13 @@ brief 一份给齐：
 
 **防呆（写死，不要绕）**：
 
-- **opt-out**：用户本会话说过"先别 commit / 我等会儿合并 commit / 我自己 commit"任一种 → 本步只给"💾 建议 commit message"不执行
+- **交付型 untracked 必须纳入 commit**：本任务产生的新文件（新脚本 / 新文档 / 新状态种子）是交付的一部分，**不能留成 untracked 交给别人**。临时或过程文件按任务约定清理，或依据明确规则 / 用户授权 ignore、外置。**不得把未分类 untracked 留给 manager/reviewer**。
+- **opt-out**：用户本会话说过"先别 commit / 我等会儿合并 commit / 我自己 commit"任一种 → 本步只给"💾 建议 commit message"不执行。
+  ⚠️ **「等 manager/reviewer 看完再 commit」不是 opt-out**——opt-out 只免除你这次的 commit 动作，**不会把未提交的 worktree 变成可验收对象**。需要 review 就必须先形成 commit SHA（见 Step 8）。
 - **失败不重试**：commit 报错（pre-commit hook / 格式错 / nothing to commit 这类）→ 停下来把错误原样给用户，**不要自动 amend / 不要绕过 / 不要换姿势重试**
 - **多主题分多 commit**：一组同主题改动 → 一条合并 commit；几个完全无关的改动 → 分次执行 add + commit
-- **时间戳必须 `date` 取，禁止脑补**：任何带时间字段的写入前跑 `date '+%Y-%m-%d %H:%M'`；commit 时间用 `${GIT_WRAPPER} log --pretty='%h %ai' <hash>` 查
+- **不改写 author**：commit author 由用户 git config 决定，worker 不得在 commit 时改 author 身份
+- **时间戳现场取 + 偏移自检，禁止脑补**：任何带时间字段的写入前跑 `orch_now`（等价于 `TZ=${TZ_SPEC} date '+%Y-%m-%d %H:%M'`）。`%z` 若不是 `${TZ_OFFSET}` 就是**取时失败**——停止写入并上报，不要把该值写进任何 state/board/decision。commit 时间用 `${GIT_WRAPPER} log --pretty='%h %ai' <hash>` 查
 
 （type: feat / fix / refactor / docs / chore / style / test）
 
@@ -167,6 +170,25 @@ Step 7 完工分支之后，尾步 = **回报派单人**（路由键 = 谁派的
 - 回报完即**待命等收回**，不要 `tmux kill-session` 自己；派单人漏收由 daemon board-sweep「⚪ + 长 idle」兜底补收
 - **适用**：完工 ⚪ 分支。Step 7 没干完分支（🟡/⚫/🔴，resume_here 已记）本来就不收回——会话继续活着等用户
 - **不适用**：`${BUTLER_SESSION}` / `${SERVICE_SESSION}` 等服务 session（不走 /done）；非 tmux 会话（用户桌面直开的对话）走完 Step 7 即止，口头告知「已收尾，可关窗」
+
+### 你的回报 = 申请验收，不等于验收通过
+
+这一步要满足的 **clean gate**（不满足就先回去补，不要带着脏工作树申请）：
+
+- 本任务 owned 路径**不得残留** staged / unstaged / untracked 内容；**staged 区必须为空**
+- 无关的用户或其他 owner 的 untracked **不归你清理**，也不要求为了本次验收处理它们
+- 汇报里给出**主 commit SHA** —— reviewer 审的是这个不可变快照，不是你的工作树
+
+之后会发生什么（知道流程你才不会白等）：
+
+1. 派单人**保持你存活**，另派一个**有界 fresh reviewer**，以你的 SHA 为对象独立做语义 diff 审查 + 相称的验证/测试
+2. **你不得自审**，也不会由派单人代替 reviewer 重跑一遍完整审查
+3. review 要求修改 → **退回你**返工。返工必须在**已审 commit 基础上新增 follow-up commit**，
+   **不得 `amend` / 不得 rewrite 历史**；重新满足上面的 clean gate 后按**新 SHA** 复验
+4. 全部通过后派单人才 `kill-worker` 收回
+
+> **为什么不许 amend**：reviewer 审过的那个 SHA 是验收留痕的锚点。amend 之后它消失了，
+> 「上一轮审了什么、这轮改了什么」就不可复现，返工审查退化成重新全审。
 
 > 沿革：源项目曾短暂实行「通知后必定自收回」，随即改回**收回权归派单人**（worker 回报，派单人核对后收），以本版为准。
 

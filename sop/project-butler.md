@@ -122,6 +122,16 @@ tspawn --task "<子任务描述>" ${SESSION_PREFIX}<projectx>-<subtask> .prompts
 
 **回收权在你**：子 worker 完工的尾步是 report 你，**它不自 kill**——你核对 report + 留痕后 `kill-worker` 收回。漏收有 daemon board-sweep「⚪ + 30min idle」兜底，但主路是你收。
 
+**但「report 你」= 申请验收，不等于可以直接收**。收回前必须走完这一段（与真管家同规，见 `sop/dispatch.md`「验收流程」）：
+
+1. 子 worker 的 owned 交付改动必须**已 commit**，且 owned 路径无残留 staged/unstaged/untracked、staged 区为空；拿到**主 commit SHA**。
+2. **保持它存活**，另派一个**有界 fresh reviewer**，以该 SHA 为对象独立做语义 diff 审查 + 相称验证/测试。**实现 worker 不得自审**，你也不要亲自代替 reviewer 重跑常规审查。
+3. review 要求修改 → **退回原 worker**返工；返工只能**新增 follow-up commit**（不 amend/rewrite），再按新 SHA 复验。
+4. 你的角色是**评估 reviewer 的证据**并做验收决定；证据缺失或自相矛盾时才做最小定点 spot-check。
+5. 全部通过后才 `kill-worker`，并把未完成触发器留在项目状态里。
+
+> 纯只读 reviewer 只要**完全没改 tracked 文件**，其报告不用再派 reviewer；一旦它改了任何 tracked 文件就变成 implementer，得另一个独立 reviewer 复核。
+
 子对话完工 / 不再需要 → `kill-worker`：
 
 ```bash

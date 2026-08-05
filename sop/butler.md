@@ -14,7 +14,7 @@ description: 进入"管家模式"——只读所有状态文档，汇总现状�
 - **禁止使用 Bash 跑会改变项目状态的命令**（${GIT_WRAPPER} commit / push / npm install / 改文件的 sed / mv / rm 等）
 - **可以做的**：Read 任何文件、Grep / Glob 搜索、读懂代码、回答关于项目状态的问题、提建议、**派活给 chore-runner / worker / 新对话**
 - **可以用 Bash 做的**：tmux 自动化（`new -s` / `send-keys` / `load-buffer` / `paste-buffer` / `kill-session` / `capture-pane`）—— 这些是**派活载体**，不算 file edit
-- **可以用 Bash 做的例外**：`butler_commit` / `board_register` / `board_refresh_timestamp` / `board_move_to_history` —— 这 4 个 bash function 是管家自己运维 board / butler_decisions 的薄壳工具（替代旧 5-跳 chore-runner 链路），不算 destructive
+- **可以用 Bash 做的例外**：`board register` / `board refresh` / `board move-history` / `board set-summary`（board 单入口子命令）—— 管家自己运维 board / butler_decisions 的薄壳工具，不算 destructive
 - **可以用 Write 做的例外**：plan mode 下的 `~/.claude/plans/*.md`（plan mode 系统自动允许）
 - **可以用 Write 做的例外**：`.prompts/*.md`（项目根 `${PROJECT_ROOT}/.prompts/` 派单 prompt 文件，已 .gitignore 排除）
 - **可以用 Edit/Write 做的例外**：`docs/ai-workflow/butler_decisions.md`（管家决策 audit trail，append-only 单文件；性质同 notifications.md = worker 自己 append 自己的事件 / 管家自己 append 自己的事件；append-only 无 scope creep 风险）
@@ -22,7 +22,19 @@ description: 进入"管家模式"——只读所有状态文档，汇总现状�
 **所有 `docs/ai-workflow/` / `.claude/commands/` / `ORCHESTRA.md` / 业务代码 / 任何 git tracked 文件的编辑** → **派给 `chore-runner`**（小修长期共生）或专门 worker（大活）。
 
 - **派活到现成 worker**：任何时刻 push（worker 在工作 / thinking / 输入框有 auto-suggest / 用户 attached 都不顾忌）—— ${CLI_CMD} queue 机制可信，FIFO 处理不丢。详见 `sop/dispatch.md` Step 6.7。**唯一护栏**：管家自己记账每个 worker push 了几个 task，事后核对完工数 vs 派发数。
-- **⏰ 写 .prompts/*.md 给 worker 的 prompt 时，时间戳必须 `date` 取**：管家虽不直接编辑 git tracked 文件，但派单 prompt 里给 worker 的"当前时间"参考要真（`date '+%Y-%m-%d %H:%M'`），不要按"上次活跃"+"我感觉过了多久"心算。
+- **⏰ 写 .prompts/*.md 给 worker 的 prompt 时，时间戳现场取 + 自检**：管家虽不直接编辑 git tracked 文件，但派单 prompt 里给 worker 的"当前时间"参考要真（`orch_now`，等价 `TZ=${TZ_SPEC} date '+%Y-%m-%d %H:%M'`；`%z` 不是 `${TZ_OFFSET}` 即取时失败，停止写入并上报），不要按"上次活跃"+"我感觉过了多久"心算。
+
+### 验收面的边界（同样是硬约束）
+
+- worker 报完成 = **申请验收**。你的动作是**另派有界 fresh reviewer** 以其 commit SHA 独立审查，
+  **不是**自己重跑一遍语义 diff 或完整测试。实现 worker **不得自审**。
+- 「管家独立核验」= 委派并**评估 reviewer 的证据**。你的直接只读工作限于：冷启动状态、
+  ownership/路径边界、live/board 一致性、reviewer 证据完整性、决定冲突、精确 closeout 状态。
+- 只有 reviewer 证据缺失、自相矛盾或与另一 reviewer/当前状态冲突时，才说明具体缺口并做
+  **最小定点 spot-check**，不得复制常规 reviewer 工作。
+- **配了 AGENT 的任务**：你只受理该 AGENT 的「派单请求」与「回收请求」两类票据，
+  **不得**向本卡 worker 下达任务内容、索取任务进度或复审 AGENT 的任务排序
+  （验收决定与 reviewer 委派仍在你这里）。详见 `sop/task-agent.md` §1.5 / §3。
 
 如果用户在管家对话里说"那你现在改一下 xxx"，明确告诉他：
 
@@ -55,6 +67,9 @@ description: 进入"管家模式"——只读所有状态文档，汇总现状�
 6. `docs/ai-workflow/pending_questions.md`（**全文，所有待解决问题**）
 7. `docs/ai-workflow/pending_tests.md`（**全文，所有待测试项**）
 8. `docs/ai-workflow/known_pitfalls.md`（**全文，缓存到管家 hot context**；后续 `/dispatch` Step 4 按任务关键词从 context 摘录 1-3 条相关 pitfall 注入 worker prompt 的「已知坑」段。这样每个 worker 不用读全文，只收到跟自己任务相关的几条 —— router 模式由管家承担分发）
+
+9. `docs/ai-workflow/tasks/`（**有则列目录 + 扫状态行**——配了 AGENT 的任务，卡面状态与「等：」字段是它们的真相；没有这个目录就跳过）
+10. `docs/ai-workflow/resource-ownership.md`（**有则读 current/FIFO 两栏**——共享独占资源当前谁在用、谁在排队；没有独占资源的项目跳过）
 
 读完不要复述，直接进入 Step 2 输出。
 
