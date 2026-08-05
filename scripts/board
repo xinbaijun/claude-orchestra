@@ -1,0 +1,43 @@
+#!/bin/bash
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"   # 统一参数点
+# board — session_board 操作的唯一顶层入口
+#
+# 早期是 board_register / board-upsert / board-sweep / board-drift-fix 等
+# 五六个顶层名并存，调用点散落在 daemon、commit 钩子和 SOP 文档里，
+# 改一个语义要追七八处。现在顶层只有 `board` 一个名字，函数层与实现体
+# 全在 scripts/lib/board/：
+#   lib.sh       函数层（原 butler-helpers + board-name + board-route 三库合一）
+#   upsert.sh / sweep.sh / drift-fix.sh   实现体（原顶层同名脚本原样迁入）
+#
+# 用法:
+#   board register <session> "<task>" [summary]     活跃段顶部追加新行
+#   board refresh <session>                         刷「最后活跃」时间戳
+#   board move-history <session> "<summary>"        活跃段搬历史段（含 H2 路由）
+#   board set-summary <session> "<一句话总结>"      刷备注栏「总结」字段
+#   board upsert <session> [k=v ...]                upsert 备注/状态列（daemon/commit 钩子）
+#   board sweep                                     完工 kill / stale 搬历史
+#   board drift-fix [--dry-run]                     tmux live 集 vs board 活跃集修漂移
+#   board -h|--help                                 本帮助
+set -e
+
+usage() {
+  sed -n '/^# 用法:/,/^set -e/p' "$(readlink -f "$0")" | sed 's/^# \{0,1\}//' | head -11
+}
+
+SUB="${1:-}"
+[ $# -gt 0 ] && shift
+case "$SUB" in
+  upsert)                       exec bash "$ORCH_ROOT/scripts/lib/board/upsert.sh" "$@" ;;
+  sweep)                        exec bash "$ORCH_ROOT/scripts/lib/board/sweep.sh" "$@" ;;
+  drift-fix)                    exec bash "$ORCH_ROOT/scripts/lib/board/drift-fix.sh" "$@" ;;
+  register)                     FN=board_register ;;
+  refresh|refresh-timestamp)    FN=board_refresh_timestamp ;;
+  move-history|move-to-history) FN=board_move_to_history ;;
+  set-summary|summary)          FN=board_set_summary ;;
+  -h|--help|help)               usage; exit 0 ;;
+  "")                           usage >&2; exit 1 ;;
+  *) echo "❌ board: 未知子命令 '$SUB'(register|refresh|move-history|set-summary|upsert|sweep|drift-fix)" >&2; exit 1 ;;
+esac
+
+source "$ORCH_ROOT/scripts/lib/board/lib.sh"
+"$FN" "$@"

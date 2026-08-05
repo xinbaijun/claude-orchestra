@@ -1,9 +1,9 @@
 #!/bin/bash
-# board-upsert — upsert session_board 单行 备注列 + 状态列
+# board upsert — upsert session_board 单行 备注列 + 状态列
 #
 # 替代 chore-monitor SOP Step 4 默认行为段（~107 行 inline bash + Edit 姿势 7 步）
 #
-# 用法：board-upsert <session> [field=value]...
+# 用法：board upsert <session> [field=value]...
 #
 # 支持字段（key=value 形式）：
 #   commit=<hash>@<HH:MM>         — 滚动窗口 commits 列表（最近 3 条）
@@ -34,16 +34,16 @@
 #
 # **不 commit**（chore-monitor 永不 commit；piggyback 由下次业务 commit sweep）
 
-# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# 运行时参数（ORCH_*）——scripts/orchestra-env.sh 单点求值（本文件在 scripts/lib/board/ 下，回溯两级）
 # shellcheck source=/dev/null
-source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+source "$(dirname "$(readlink -f "$0")")/../../orchestra-env.sh"
 
 set -uo pipefail
 
 BOARD_FILE="${BOARD_FILE:-${ORCH_WORKSPACE}/docs/ai-workflow/session_board.md}"
 
 if [[ $# -lt 1 ]]; then
-  echo "用法: board-upsert <session> [field=value]..." >&2
+  echo "用法: board upsert <session> [field=value]..." >&2
   exit 1
 fi
 

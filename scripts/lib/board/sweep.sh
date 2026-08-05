@@ -1,10 +1,10 @@
 #!/bin/bash
-# board-sweep — Tier 1 件套 2+3+4 集成
+# board sweep — Tier 1 件套 2+3+4 集成
 #
 # 替代 chore-monitor cc 现造的"扫 board → 找 ⚪ / 找 stale / 修时间漂移"三类机械活，
 # 让 monitor 从纯监督员升级成"状态维护 daemon"。
 #
-# 用法：board-sweep [--dry-run]
+# 用法：board sweep [--dry-run]
 #
 # 行为（每轮 /monitor 主循环 Step 2.5 调一次）：
 #
@@ -44,9 +44,9 @@
 #   0 — sweep 完成（无论各 worker 动作成败）
 #   1 — 参数错 / board.md 不存在
 
-# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# 运行时参数（ORCH_*）——scripts/orchestra-env.sh 单点求值（本文件在 scripts/lib/board/ 下，回溯两级）
 # shellcheck source=/dev/null
-source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+source "$(dirname "$(readlink -f "$0")")/../../orchestra-env.sh"
 
 set -uo pipefail
 
@@ -68,7 +68,7 @@ fi
 
 # source butler-helpers 拿 board_refresh_timestamp / board_move_to_history / _board_safe_write
 # （直接 source 比 launcher exec 快，sweep 调几十次时显著）
-source ${ORCH_ROOT}/scripts/butler-helpers.sh
+source ${ORCH_ROOT}/scripts/lib/board/lib.sh
 # 对齐 helpers 的 BOARD 到本脚本的 BOARD_FILE（默认值相同；测试 env 覆盖 BOARD_FILE 时
 # helpers 函数也跟着写测试副本，否则 move/refresh/rename 会绕过沙盒写真 board）
 BOARD="$BOARD_FILE"
@@ -239,7 +239,7 @@ while IFS= read -r row; do
 
   # ── 件套 3: 非 ⚪ + tmux 死 ────────────────────────────────────
   if (( tmux_alive == 0 )); then
-    summary="- $TODAY ❌ \`$session\` — $task (tmux 崩 / cc 死 $NOW_HHMM；原 status=$status)"
+    summary="- $TODAY ❌ \`$session\` — $task (tmux 崩 / cc 死 ${NOW_HHMM}；原 status=$status)"
     if (( DRY_RUN == 1 )); then
       echo "DRY-RUN	${session}	STALE-CRASHED"
       continue

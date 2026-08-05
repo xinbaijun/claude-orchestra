@@ -1,5 +1,5 @@
 #!/bin/bash
-# board-drift-fix — /peek Step 5 + chore-monitor /monitor Step 2.5
+# board drift-fix — /peek Step 5 + chore-monitor /monitor Step 2.5
 # 一键板漂自动修复（5 类异常 A/B/C/D/F 全脚本化，无 LLM 判断）
 #
 # 替代管家 cc 每次 /peek 手动解析 peek 输出 + 依次调 4-5 个 bash function。
@@ -18,9 +18,9 @@
 # 异常 E（resume_here 死引用）只读 / 报告管家手动核，**本脚本不动**（语义判断不是机械活）
 #
 # 用法：
-#   board-drift-fix             跑全部 5 类异常修复
-#   board-drift-fix --dry-run   只看会修啥不真改板
-#   peek --no-commit | board-drift-fix --from-stdin
+#   board drift-fix             跑全部 5 类异常修复
+#   board drift-fix --dry-run   只看会修啥不真改板
+#   peek --no-commit | board drift-fix --from-stdin
 #                                                  接管家 cc 已跑过的 peek 输出（省一次跑）
 #
 # 输出（一行一异常）：
@@ -32,13 +32,13 @@
 #
 # 末尾 1 行汇总：`✅ N 类异常已处理 / W 个 SKIP`，或 `✅ 板态一致 + watchlist 无盲区` 全无异常时
 
-# 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
+# 运行时参数（ORCH_*）——scripts/orchestra-env.sh 单点求值（本文件在 scripts/lib/board/ 下，回溯两级）
 # shellcheck source=/dev/null
-source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+source "$(dirname "$(readlink -f "$0")")/../../orchestra-env.sh"
 
 set -uo pipefail
 
-source ${ORCH_ROOT}/scripts/butler-helpers.sh
+source ${ORCH_ROOT}/scripts/lib/board/lib.sh
 
 DRY_RUN=0
 FROM_STDIN=0
