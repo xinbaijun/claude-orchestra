@@ -2,7 +2,7 @@
 
 > 多 worker 并行的 Claude Code 工作流方法论 — 附一份参考实现。
 
-从一个 35 天 / 8000+ commit 的真实项目（小红猫 V3，Flutter）dogfood 迭代出来。**这个 repo 主要传递的是"使用方法"**（8 个核心 Pattern），代码是参考实现，可整套 clone 也可只拿走 1-2 个 pattern 在你自己的 repo 手动复刻。
+从一个 35 天 / 8000+ commit 的真实项目（小红猫 V3，Flutter）dogfood 迭代出来。**这个 repo 主要传递的是"使用方法"**（10 个核心 Pattern），代码是参考实现，可整套 clone 也可只拿走 1-2 个 pattern 在你自己的 repo 手动复刻。
 
 ---
 
@@ -17,14 +17,14 @@
 - **append-only 事件流** — worker 完工 / 管家决策 / 通知都追加不修改，留 audit trail
 - **dogfood 迭代** — 工作流自己用自己跑出来，每次改 SOP 都有真实 case 背书
 
-读完下面 8 个 Pattern，你可以：
+读完下面 10 个 Pattern，你可以：
 
-- **轻量借鉴**：抄 1-2 个 pattern 到自己 repo 手动复刻（不装本 repo），最低门槛是改 5 个 markdown 文件 + 1 个 CLAUDE.md
+- **轻量借鉴**：抄 1-2 个 pattern 到自己 repo 手动复刻（不装本 repo），最低门槛是改 5 个 markdown 文件 + 1 个规则文件
 - **全套复用**：clone + `bash init.sh` 装一套（详见底部「参考实现」段）
 
 ---
 
-## 8 个核心 Pattern
+## 10 个核心 Pattern
 
 ### Pattern 1: butler / worker 角色分离
 
@@ -179,9 +179,71 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 **为什么有效**：三层每层只装自己高度的上下文——真管家装"哪些项目在飞、要不要人拍板"，PB 装"本项目的方案与闸口"，子 worker 装"手头这个任务"。配合 PB 的上下文卫生纪律（verbose 过程插协调 worker 蒸馏，只回决策点，见 `/project-butler` §5.6）和换代机制（`gen-pb-handoff` 派 worker 合成交接文档，新 PB 冷启动 2-3 个文件重建状态），单个 PB 命名空间能跑几十个子 worker 而三层都不爆上下文。
 
 **自己怎么借鉴**：
-- 不装本 repo：在你的 CLAUDE.md 加一段"PB 角色 + 命名空间约定"，起一个 `<project>-PB` session 口头约定它只管该项目，人肉当护栏
+- 不装本 repo：在你的规则文件里加一段"PB 角色 + 命名空间约定"，起一个 `<project>-PB` session 口头约定它只管该项目，人肉当护栏
 - 装本 repo：读 `/project-butler`（SOP 全文）+ `/项目收工`（阶段封存流程）
 - **先看长什么样**：`examples/three-tier-demo/` 一套全虚构的真实感文件（bootstrap prompt / PB 决策流 / 换代 handoff / 子 worker brief / 项目板 / 项目层 changes），免安装 5 分钟看懂三层怎么在文件里留痕
+
+### Pattern 9: 规则真相层级（一份 canonical + 一堆薄指针）
+
+**做法**：规则只写一份，其余全是指向它的薄壳。四层各司其职：
+
+```
+CLAUDE.md          薄加载入口 —— 只 include，一条规则都不定义
+  └─ ORCHESTRA.md  公共制度 canonical（角色/红线/生命周期/Git 纪律/连续性）
+  └─ PROJECT.md    这个项目自己的事实（技术栈/目录/部署铁律/坑）
+sop/*.md           各命令的 canonical 语义（真身）
+  └─ .claude/commands/*  中英双语薄壳，只做路由
+  └─ .agents/skills/*    其它运行时的并列薄壳，同样只做路由
+docs/reference/*   工具全表与机制细节 —— 不默认读，需要时 grep
+```
+
+**为什么有效**：两个独立的问题被同一个结构解决了。
+
+其一是**漂移**。规则散在 N 个文件里各写一遍，改一处就漏三处，最后每个会话读到的是
+不同版本的制度。收敛成「一份 canonical + 薄指针」后，改规则只改一处，指针天然跟随；
+薄壳里写着「本文件只做路由，不承载规则；任何规则冲突以真身为准」，冲突时无需仲裁。
+
+其二是**开局固定成本**。规则正文是每个会话开局必吃的 token。源项目实测把规则从
+600+ 行瘦到 ~200 行后，开局负担降到约 1/3，而**规则遵守率反而上升**——
+规则越少越显眼。判据很简单：**改变每一轮行为的规则进正文；查一次用一次的表进参考层**。
+
+**自己怎么借鉴**：
+- 不装本 repo：把你 `CLAUDE.md` 里的「工具速查表 / 目录说明 / 机制细节」整段搬到
+  `docs/reference/`，正文只留祈使句规则。这一步不需要任何工具，立竿见影
+- 判断标准：每条规则问一句「它会改变模型下一轮的动作吗？」——不会的就往下沉
+- 装本 repo：`init.sh` 自动把三个模板落位，`sop/` 与两套薄壳已经建好
+
+### Pattern 10: 任务代理人（用户在单个任务上的代理）
+
+**做法**：给一个复杂任务配一个**只装它一件事**的会话（`<归属>-<task>-AGENT`），
+依据用户确认的《委托书》推进到 DoD。委托书六段（目标/DoD、边界、口味、保留决策、
+升级条件、时限依赖）由**用户与立项调研 worker 逐段共创**，确认后不得改写。
+
+AGENT 的四条红线：**不亲自实现**（唯一可写文件是自己的委托书维护段）、
+**不亲自派单/回收**（经管家准入执行）、**不扩大委托**（加项只能向用户提议）、
+**不决定验收**（验收决定与 reviewer 委派仍在管家）。
+
+对 AGENT 而言**管家退化成派单与回收工具**：两者只同步「派单请求」与「回收请求」
+两类票据，任务内容由 AGENT 直接下达给本卡 worker，管家不再逐条中转。
+
+**为什么有效**：管家的上下文装的是「哪些任务在飞、要不要人拍板」，装不下任何单个
+任务的完整意图。任务一旦复杂到「每个里程碑都要回头判断这算不算达标」，管家就被迫在
+任务内部反复做代理判断——而它手里并没有用户的完整口味。
+
+源项目早期版本是「AGENT → 管家 → worker」逐条转达，实测管家变成人肉转发器，
+既拖慢节奏又在转述中丢细节，而它并没有能力复审任务内部的排序。于是把任务内容的
+指挥权整条给 AGENT，管家只留四个真正需要全局视图的介入面：派单、回收、
+资源冲突裁决、reviewer 派单与验收路由。
+
+**跟 Pattern 8（PB）的分工**：PB 是**按项目**切分的常设协调者；AGENT 是**按任务**
+配置的临时代理，用完即收。两者可以并存——AGENT 向 PB 提派单请求，PB 负责准入与验收。
+是否给某个任务配 AGENT **由用户逐任务决定**，不是默认动作。
+
+**自己怎么借鉴**：
+- 不装本 repo：给复杂任务先写一页《委托书》（就那六段），起一个会话让它对着这页推进，
+  你只在「保留决策」清单命中时才被打扰。光是把「目标/边界/口味/什么必须问我」写下来，
+  就能消掉大半的来回确认
+- 装本 repo：读 `sop/task-agent.md`（含委托书模板与四类票据表）
 
 ---
 
@@ -189,32 +251,45 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 
 ### slash 命令
 
+所有命令的**真身在 `sop/`**；`.claude/commands/`（中英双语）与 `.agents/skills/`
+只是并列薄壳（Pattern 9）。
+
 | 命令 | 中文别名 | 触发场景 | 谁用 |
 |---|---|---|---|
 | `/butler` | `/管家` | 全局只读总结 + 决策建议 | 管家 |
 | `/dispatch <task>` | `/派单` | 派新 worker 起 session 干新活 | 管家 |
 | `/dispatch-prep` | — | 收管家 brief → 摸排 → 填 prompt 模板 | chore-runner |
 | `/peek` | `/巡视` | 轻量看每个 worker 在干啥 + 板漂 check | 管家 |
-| `/catchup` | `/盘点` | worker 中场补漏（commit + 待测 + 待答） | worker |
-| `/done` | `/收工` | worker 完工收尾（含 push 通知管家） | worker |
-| `/daily` | `/日报` | 跑 git log → 加工工作日志 | 任何对话 |
-| `/revive` | `/复活` | 复活已 kill 的 worker（cc --resume + 自动注册） | 管家 / PB |
+| `/done` | `/收工` | worker 完工收尾（只认显式触发；尾步回报派单人等收回） | worker |
+| `/revive` | `/复活` | 复活已 kill 的 worker（自动注册 daemon/board） | 管家 / PB |
 | `/project-butler` | `/项目管家` | 项目管家专属 SOP（可选高级用法） | 项目管家 |
-| `/项目收工` | — | PB 阶段收工 SOP（前置闸清子 worker → decisions 封口 → gen-pb-handoff → 等就绪 → 管家外部 kill） | 项目管家 |
+| `/project-closeout` | `/项目收工` | PB 阶段收工 SOP（清子 worker → decisions 封口 → 刷 handoff → 等管家外部 kill） | 项目管家 |
+| `/task-agent` | `/任务代理人` | 任务代理人专属 SOP（委托书 / 四红线 / 四票据） | AGENT |
+| `/chore-monitor` | — | 小活监督员 SOP（Pattern 5 轨 A，可选） | chore-monitor |
 
-### 9 个状态文件
+> `/catchup`（`/盘点`）与 `/daily`（`/日报`）**已退役**：前者是 `/done` 前几步的
+> 不完整子集，想收尾的人打了还得再打 `/done`，只想 commit 的人不需要走一个 3 步流程；
+> 后者能被 `git log` 直接替代。把「里程碑落盘」写成常规纪律比包装成命令更管用。
 
-| 文件 | 类型 |
-|---|---|
-| `workflow.md` | 工作流总览地图 |
-| `resume_here.md` | 未完成任务栈 |
-| `pending_questions.md` | 待用户拍板问题 |
-| `pending_tests.md` | 待测试队列 |
-| `session_board.md` | 活跃对话表 |
-| `notifications.md` | append-only worker 完工事件流 |
-| `butler_decisions.md` | append-only 管家决策事件流 |
-| `known_pitfalls.md` | 域特定坑点库 |
-| `README.md` | 目录索引 |
+### 状态文件
+
+| 文件 | 类型 | 备注 |
+|---|---|---|
+| `workflow.md` | 工作流总览地图 | 是地图不是规则；冲突以 `ORCHESTRA.md` 为准 |
+| `resume_here.md` | 未完成任务栈 | 写到 fresh 会话可直接接手 |
+| `pending_questions.md` | 待用户拍板问题 | 对话里问的**同时**登记 |
+| `pending_tests.md` | 待测试队列 | 别人登记的不要误清 |
+| `session_board.md` | 活跃对话表 | 主键是剥掉 `-L<n>-F<n>` 的稳定基名 |
+| `notifications.md` | append-only worker 完工事件流 | |
+| `butler_decisions.md` | append-only 管家决策事件流 | 决定形成即写，不攒到末尾补记 |
+| `claude_changes.md` | 变更历史档 | **只写不读**，超阈自动切片归档 |
+| `known_pitfalls.md` | 域特定坑点库 | 不默认读，排查时 grep |
+| `tasks/<task-id>.md` | 《委托书》账本 | 仅配了 AGENT 的任务才有（Pattern 10） |
+| `resource-ownership.md` | 共享独占资源台账 | 唯一 writer 是调度者，其余只读；没有独占资源可删 |
+| `README.md` | 目录索引 | |
+
+两层路由：`docs/ai-workflow/` 是公共层，`docs/ai-workflow/<project>/` 是项目层。
+**状态只维护一份**，不为某个运行时另建 ledger。
 
 ### 工具
 
@@ -230,9 +305,21 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 
 **派单 / 收尾辅助**：`dispatch-prep-scout`（派单摸排 + prompt 骨架） / `worker-closeout-scan`（收尾前置摸排） / `worker-finalize-board`（收尾 board upsert + notifications；`--talk-butler` 顺手给管家发一行汇报——收工尾步回报派单人的主渠道）
 
-**管家 bash function 套件**：`butler_commit` / `board register` / `board move-history` / `board refresh` / `board set-summary`（worker 自填 board 总结字段）
+**board 操作（单一顶层入口）**：`board register` / `refresh` / `move-history` / `set-summary` / `upsert` / `sweep` / `drift-fix`
 
-> `board move-history` 支持 **H2 收工历史分层**：PB 项目子 worker 的完工历史按 `.orchestra/projects.conf`（默认空 = 全留根板）路由到 `<project>/docs/session_board.md`，活跃段始终在根板。
+> 早期是 `board_register` / `board-upsert` / `board-sweep` / `board-drift-fix` 等七个顶层名并存，
+> 调用点散落在 daemon、commit 钩子和 SOP 文档里，改一个语义要追七八处。现在 PATH 上只有
+> `board` 一个名字，函数层与实现体全在 `scripts/lib/board/`。
+>
+> 板写入一律经四道安全闸（awk 退出码 / tmp 0 字节 / 行数突缩 / cp+sync+大小核对再 mv），
+> 任一不过就**保持原板不变** —— 裸 `awk > tmp && mv` 在网络文件系统上会静默留下半写入或 0 字节的板。
+>
+> 板写入是 **Edit-only**（工作流元数据不单独 commit，等下次业务 commit 由 sweep 携带并附
+> `Workflow-Sweep` trailer）。`board move-history` 支持 **H2 收工历史分层**：PB 项目子 worker
+> 的完工历史按 `.orchestra/projects.conf`（默认空 = 全留根板）路由到 `<project>/docs/session_board.md`，
+> 活跃段始终在根板。
+
+**其余管家 helper**：`butler_commit`（显式 commit 决策档；wrapper 没有 `add-commit` 原子动词时自动降级两步走）
 
 **PB（项目管家）层**：`gen-pb-handoff <project>`（派 L0 worker 合成 8 段交接文档，给后继 PB 5 分钟接手）—— 配合 `/项目收工` 用
 
@@ -249,9 +336,17 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 ```bash
 git clone git@github.com:xinbaijun/claude-orchestra.git
 cd claude-orchestra
-bash init.sh        # 交互填 5-7 个参数
+bash init.sh        # 交互填几个参数；自动落位三个模板
 bash scripts/install.sh
 ```
+
+`init.sh` 会把三个模板落位（已存在的不覆盖，重跑不会冲掉你填过的内容）：
+
+| 文件 | 谁维护 | 要不要动 |
+|---|---|---|
+| `CLAUDE.md` | 模板 | 不用动（薄加载入口，只 include） |
+| `ORCHESTRA.md` | 模板 | 不用动（公共制度，升级 `git pull` 即可） |
+| `PROJECT.md` | **你** | **要填**：技术栈 / 目录 / 部署铁律 / 项目坑 |
 
 跑完起管家 `tmux new -s manager -d` → `claude` → 在管家对话里打 `/butler` 看全局。
 
@@ -275,20 +370,28 @@ bash scripts/install.sh
 
 | 问题 | 默认 | 说明 |
 |---|---|---|
-| `PROJECT_NAME` | `my-project` | kebab-case，写进 CLAUDE.md 顶部 |
+| `PROJECT_NAME` | `my-project` | kebab-case，写进 `ORCHESTRA.md` / `PROJECT.md` 顶部 |
 | 工作区根（`ORCH_WORKSPACE`） | 本仓根 | 状态层/worker cwd 在哪；单仓形态就是仓根 |
 | `BUTLER_SESSION` | `manager` | 管家 tmux session 名 |
 | `CLI_CMD` | `claude` | Claude Code CLI 命令名 |
 | `GIT_WRAPPER` | `git` | git 命令名，可填 wrapper |
+| `TZ_SPEC` | 按本机偏移反推 | 取时用的 **POSIX 固定偏移**串（`LOC-8` → `+0800`，符号与偏移相反）。init 当场自检并回显实得偏移 |
+| `COORD_LANG` | `中文` | 协调文本统一语言（brief / 纠偏 / handoff / 验收说明） |
 | 装 xhmapi？(y/N) | `N` | REST API curl wrapper（opt-in） |
 | `API_HOST` / `API_PREFIX` / `TEST_ACCOUNT` | — | 仅装 xhmapi 时问（`API_PREFIX` 默认 `/v3`，示例 path 用） |
+
+> **为什么时区要单独问一个参数**：所有带时间的状态写入都必须现场取真时间，
+> 而 `TZ=Asia/Shanghai` 这类**地区名写法**在缺 zoneinfo 的容器镜像里**不报错、
+> 只静默回退 UTC** —— 错误时间就这么安静地写进了 board 和 decisions。
+> POSIX 固定偏移写法不查 zoneinfo，宿主和容器里恒定；配套的 `orch_now` 每次取时
+> 都核对 `%z`，对不上就 fail closed 拒绝输出，而不是给你一个可疑的时间戳。
 
 `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` 静默从你的 `git config` 派生（不额外问），给「自由定制」段自写 git wrapper 时引用。
 
 **参数怎么进系统（2026-07 起两层结构，runtime 参数化）**：
 
 - **脚本层零 sed**：全部 `scripts/*` 开头 `source scripts/orchestra-env.sh` 运行时取参——env.sh 用自身位置定位仓根（`ORCH_ROOT`），读仓根 `orchestra.local.conf`（init.sh 生成，**不入 git**），其余参数 `${VAR:-默认}`。**改参数直接编辑 conf，不用重跑 init；升级 `git pull` 即可，脚本文本从不被本地改写、永远 fast-forward**。全参数注释样例见 `orchestra.local.conf.example`
-- **文档层仍 sed 实例化**：`CLAUDE.md.template`、`.claude/commands/*.md`、`docs/**/*.md`、`.prompts-templates/`、`.orchestra/*.conf` 注释是给 Claude/人读的文本，init.sh 把占位符替换成实值（装机时快照；后来在 conf 改参数，文档示例不会自动跟）
+- **文档层仍 sed 实例化**：`*.md.template`、`sop/*.md`、`.claude/commands/*.md`、`.agents/skills/**`、`docs/**/*.md`、`.prompts-templates/`、`.orchestra/*.conf` 注释是给模型/人读的文本，init.sh 把占位符替换成实值（装机时快照；后来在 conf 改参数，文档示例不会自动跟）
 - **两根语义**：`ORCH_ROOT` = 工具链仓根（脚本 / `var/` 运行态）；`ORCH_WORKSPACE` = 被管项目工作区（状态层 `docs/ai-workflow/`、`.prompts/`、worker cwd），**缺省同根**。单仓形态不用管；把工具链装成独立"编队仓"管别的项目仓时，conf 改一行 `ORCH_WORKSPACE=` 即两根分离（源项目现役形态）
 
 init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`（exec 转发薄壳，天然兼容 runtime 自定位），生成最小 `.claude/settings.local.json`。
@@ -350,13 +453,19 @@ init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`�
 
 ---
 
-## 番外：源项目 2026-07 架构演进
+## 番外：源项目架构演进（2026-07 → 2026-08）
 
-源项目规模长到 8 个项目仓并行后做了一轮架构升级。其中 **runtime 参数化已实体迁入本模板**（见 init.sh 段「两层结构」），其余保持"单仓起步"形态、pattern 叙事回流（长大了再抄）：
+源项目规模长到 8 个项目仓并行后做了两轮架构升级。**runtime 参数化**（2026-07）与
+**规则真相层级重构**（2026-08，见 Pattern 9）都已**实体迁入本模板**；其余保持
+"单仓起步"形态、只做 pattern 叙事回流（长大了再抄）：
 
 - **管家系统拆独立仓 + 项目仓平铺**：工作流基建（scripts/ + 状态层 + 规则）从业务 monorepo 独立成一个"编队仓"，被管项目仓平铺在它下面、各自是独立 git 仓。编队仓 clone 即运行位置，改动即 commit 即 push，随时保持真实系统最新完整态——本模板 repo 本身就是这个形态的脱敏镜像。
 - **状态层两层拆分**：编队仓根 `ai-workflow/` = 公共层（基建/运维/跨项目条目）；`ai-workflow/<仓名>/` = 项目层（该项目的 resume/pending/decisions/板/changes）。项目仓内放一个 symlink 视图指回真身，cwd 在哪都能就近读写。会话开局按"公共层 + 自己项目层"各读一份。
-- **CLAUDE.md 参考层瘦身**：规则正文 600+ 行 → ~215 行，工具全表/daemon 档位表/机制细节沉 `docs/reference/`，新会话不默认读、需要时 grep。开局上下文负担省 2/3（见 CLAUDE.md.template「参考层范式」段）。
+- **规则真相层级重构**（✅ 本模板已迁入，2026-08）：`CLAUDE.md` 降为薄加载入口，制度收敛到单一 `ORCHESTRA.md`，命令语义收敛到 `sop/**`，两套入口（`.claude/commands/` 与 `.agents/skills/`）降为并列薄壳，工具全表与机制细节沉 `docs/reference/`。规则正文 600+ 行 → ~200 行，开局固定成本降到约 1/3 且遵守率反升。详见 Pattern 9。
+- **provider-neutral 多运行时**（✅ 已随上一条迁入）：同一套制度适用于任何运行时；native resume / 会话 JSONL / thread ID 全部降级为**可选考古材料**，不作任务身份、不作 board 主键、不作 closeout 前置。继续旧任务的默认路径是 **fresh session 冷读状态文件接手**，救活工具失败不构成 blocker。
+- **委派与验收红线成体系**（✅ 已迁入）：worker 先 commit 再以 SHA 申请验收、必须交独立 fresh reviewer、实现者不得自审、返工只加 follow-up commit 不 amend、owned 路径 untracked 清零门；管家/PB 的「独立核验」限定为**评估 reviewer 证据**而非亲自复审。
+- **任务代理人（AGENT）层**（✅ 已迁入）：见 Pattern 10。
+- **共享资源单账本**（✅ 范式已迁入，实体不迁）：独占物（真机/模拟器/独占端口/外部账号）的所有权收敛成一份台账 + 唯一 writer，整资源区间 grant、FIFO 排队、safe release。具体设备 registry 绑死机器名与端口，对别人没有意义，故只回流范式。
 - **运行时参数化取代装机 sed**（✅ 本模板已迁入）：工具链收敛到一个 `orchestra-env.sh` 统一参数点（根路径自定位 + 每台差异写根下 `orchestra.local.conf` 不入 git + 全参数 `${VAR:-默认}` 可 override），部署新机 = clone + init + install，零 sed 重放；`ORCH_ROOT` / `ORCH_WORKSPACE` 两根分离支持"编队仓管别的项目仓"形态。文档层保留 sed 实例化。
 - **git 纪律脚本化**：自写 git wrapper（见「自由定制」段 pattern 清单）+ commit 后 auto-push + 工作流元数据 piggyback（board/notifications 等 Edit-only 不单独 commit，搭下次业务 commit 自动 sweep 带走，附 trailer 记录归属）。
 
