@@ -83,7 +83,7 @@ if grep -qF "| $BODY" <<< "$_seg" 2>/dev/null; then
 fi
 
 if (( DRY == 1 )); then
-  echo "DRY stamp-append → $FILE（段头 L$HEADER_LN 后首条目前插入）:"
+  echo "DRY stamp-append → ${FILE}（段头 L$HEADER_LN 后首条目前插入）:"
   echo "  $LINE"
   exit 0
 fi

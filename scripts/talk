@@ -80,7 +80,7 @@ fi
 
 # 解析 target（结果走全局 RESOLVE_OUT，不污染 stdout）
 resolve_target "$INPUT" || {
-  echo "❌ target 不存在: $INPUT（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
+  echo "❌ target 不存在: ${INPUT}（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
   exit 2
 }
 SESSION="$RESOLVE_OUT"

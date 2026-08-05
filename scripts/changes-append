@@ -78,7 +78,7 @@ elif [[ "$TARGET" == "central" ]]; then
   FILE="$WORKFLOW_DIR/claude_changes.md"
   ARCHIVE_DIR="$ORCH_WORKSPACE/docs/_archive/claude_changes"
   ARCHIVE_FROM_LABEL="claude_changes.md（中央层）"
-  [[ -f "$FILE" ]] || { echo "❌ 中央层文件不存在: $FILE（模板自带种子，检查是否被移走）" >&2; exit 1; }
+  [[ -f "$FILE" ]] || { echo "❌ 中央层文件不存在: ${FILE}（模板自带种子，检查是否被移走）" >&2; exit 1; }
 else
   FILE="$WORKFLOW_DIR/${TARGET}-claude_changes.md"
   ARCHIVE_DIR="$ORCH_WORKSPACE/docs/_archive/claude_changes/$TARGET"
@@ -130,9 +130,9 @@ FIRST_H=$(grep -nE '^## 20[0-9]{2}-' "$FILE" | head -1 | cut -d: -f1 || true)
 
 if (( DRY == 1 )); then
   if [[ -n "$FIRST_H" ]]; then
-    echo "DRY changes-append → $FILE（L$FIRST_H 首条日期条目之上插入，$ENTRY_LINES 行）:"
+    echo "DRY changes-append → ${FILE}（L$FIRST_H 首条日期条目之上插入，$ENTRY_LINES 行）:"
   else
-    echo "DRY changes-append → $FILE（无既有日期条目，末尾追加，$ENTRY_LINES 行）:"
+    echo "DRY changes-append → ${FILE}（无既有日期条目，末尾追加，$ENTRY_LINES 行）:"
   fi
   sed 's/^/  /' <<< "$ENTRY"
   if (( NO_ARCHIVE == 0 )); then
@@ -154,7 +154,7 @@ else
 fi
 mv "$tmp" "$FILE"
 echo "✅ changes-append: $FILE"
-echo "   $HEADER（$ENTRY_LINES 行）"
+echo "   ${HEADER}（$ENTRY_LINES 行）"
 
 (( NO_ARCHIVE == 1 )) && exit 0
 
@@ -231,7 +231,7 @@ SLICE_NAME=$(basename "$SLICE")
 
 TODAY=$(date '+%Y-%m-%d')
 {
-  echo "> **归档自** $ARCHIVE_FROM_LABEL（changes-append 写入时自动归档）"
+  echo "> **归档自** ${ARCHIVE_FROM_LABEL}（changes-append 写入时自动归档）"
   echo "> **覆盖区间：** $D_FROM ~ $D_TO"
   echo "> **包含：** $N_ARCH 条变更（原文未压缩）"
   echo "> **关键词：** $KW"
@@ -249,7 +249,7 @@ README="$ARCHIVE_DIR/README.md"
 TOC_ROW="| [\`$SLICE_NAME\`]($SLICE_NAME) | $D_FROM ~ $D_TO | $N_ARCH 条 | $KW |"
 if [[ ! -f "$README" ]]; then
   {
-    echo "# claude_changes 历史归档（$ARCHIVE_FROM_LABEL）"
+    echo "# claude_changes 历史归档（${ARCHIVE_FROM_LABEL}）"
     echo
     echo "> \`changes-append\` 写入时自动切片（阈值超限切最老整段条目，原文不压缩不总结）。"
     echo "> 命名 = 切片内最早~最晚条目日期。"
@@ -272,6 +272,6 @@ else
   fi
 fi
 
-echo "📦 已归档 $N_ARCH 条（$D_FROM ~ $D_TO）→ $SLICE"
-echo "   本体 $TOTAL → $REMAIN 行（阈值 $THRESHOLD / 目标 ≤$KEEP_TARGET）；README TOC 已补行"
+echo "📦 已归档 $N_ARCH 条（$D_FROM ~ ${D_TO}）→ $SLICE"
+echo "   本体 $TOTAL → $REMAIN 行（阈值 $THRESHOLD / 目标 ≤${KEEP_TARGET}）；README TOC 已补行"
 echo "   ℹ️ docs/_archive/ 默认在 .gitignore 内切片不入库；如你项目要入库，下次 commit 记得带上 $SLICE_NAME + README.md"

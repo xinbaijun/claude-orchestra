@@ -69,12 +69,12 @@ archived_any=0
 for cfg in "${CONFIGS[@]}"; do
   IFS='|' read -r doc header subdir <<< "$cfg"
   f="$AIWF/$doc"
-  [[ -f "$f" ]] || { echo "SKIP $doc：文件不存在 ($f)"; continue; }
+  [[ -f "$f" ]] || { echo "SKIP ${doc}：文件不存在 ($f)"; continue; }
 
   n=$(wc -l < "$f")
   # 闭项段起始行
   sec=$(awk -v h="$header" '$0==h{print NR; exit}' "$f")
-  [[ -n "$sec" ]] || { echo "SKIP $doc：无「$header」段"; continue; }
+  [[ -n "$sec" ]] || { echo "SKIP ${doc}：无「${header}」段"; continue; }
   # 闭项段结束行 = 下一个 ## 标题前一行，否则 EOF（鲁棒：闭项段不一定在文件末尾）
   sec_end=$(awk -v s="$sec" 'NR>s && /^## /{print NR-1; exit}' "$f")
   [[ -n "$sec_end" ]] || sec_end=$n
@@ -90,19 +90,19 @@ for cfg in "${CONFIGS[@]}"; do
     END { print (f?f:0), c+0 }
   ' "$f")
   if [[ -z "${first:-}" || "$first" == "0" ]]; then
-    echo "SKIP $doc：「$header」段无真 - [x] 条目（注释里的格式示例不算）"; continue
+    echo "SKIP ${doc}：「${header}」段无真 - [x] 条目（注释里的格式示例不算）"; continue
   fi
 
   body=$(( sec_end - first + 1 ))
 
   if (( body <= THRESHOLD )); then
-    echo "SKIP $doc：「$header」item-body $body 行（$cnt 条）≤ 阈值 $THRESHOLD"
+    echo "SKIP ${doc}：「${header}」item-body $body 行（$cnt 条）≤ 阈值 $THRESHOLD"
     continue
   fi
 
   archfile="$ARCH/$subdir/${STAMP}-archive.md"
   if (( DRY_RUN )); then
-    echo "WOULD-ARCHIVE $doc：「$header」$cnt 条 / $body 行 > 阈值 $THRESHOLD → $archfile（live 重置为 scaffold + 指针）"
+    echo "WOULD-ARCHIVE ${doc}：「${header}」$cnt 条 / $body 行 > 阈值 $THRESHOLD → ${archfile}（live 重置为 scaffold + 指针）"
     archived_any=1
     continue
   fi
@@ -112,8 +112,8 @@ for cfg in "${CONFIGS[@]}"; do
   {
     echo "# ${doc%.md} 闭项归档 — $NOW"
     echo ""
-    echo "> 来源：\`docs/ai-workflow/$doc\` 的「$header」段。"
-    echo "> 触发：chore-monitor-doc-archive-sweep 按尺寸自动归档（item-body $body 行 > 阈值 $THRESHOLD），共 $cnt 条。纯机械搬运，键在 \`- [x]\` 标记。"
+    echo "> 来源：\`docs/ai-workflow/$doc\` 的「${header}」段。"
+    echo "> 触发：chore-monitor-doc-archive-sweep 按尺寸自动归档（item-body $body 行 > 阈值 ${THRESHOLD}），共 $cnt 条。纯机械搬运，键在 \`- [x]\` 标记。"
     echo ""
     echo "---"
     echo ""
@@ -123,7 +123,7 @@ for cfg in "${CONFIGS[@]}"; do
   # 重置 live：scaffold(1..first-1) + 指针 + 闭项段之后的内容(sec_end+1..n，鲁棒保留)
   {
     sed -n "1,$((first-1))p" "$f"
-    echo "<!-- 更早 $cnt 条闭项已归档至 docs/_archive/$subdir/${STAMP}-archive.md（$NOW，chore-monitor-doc-archive-sweep 按尺寸自动） -->"
+    echo "<!-- 更早 $cnt 条闭项已归档至 docs/_archive/$subdir/${STAMP}-archive.md（${NOW}，chore-monitor-doc-archive-sweep 按尺寸自动） -->"
     echo ""
     if (( sec_end < n )); then
       sed -n "$((sec_end+1)),${n}p" "$f"
@@ -131,7 +131,7 @@ for cfg in "${CONFIGS[@]}"; do
   } > "$f.sweep.tmp"
   mv "$f.sweep.tmp" "$f"
 
-  echo "ARCHIVED $doc：「$header」$cnt 条 / $body 行 → $archfile；live 重置为 scaffold"
+  echo "ARCHIVED ${doc}：「${header}」$cnt 条 / $body 行 → ${archfile}；live 重置为 scaffold"
   mkdir -p "$(dirname "$AUDIT")" 2>/dev/null
   echo "$NOW ARCHIVED $doc $cnt 条/$body 行 → $archfile" >> "$AUDIT" 2>/dev/null || true
   archived_any=1
@@ -145,7 +145,7 @@ for cfg in "${CONFIGS[@]}"; do
     if ( cd "$REPO" && ${ORCH_GIT_WRAPPER} add-commit "$rel_arch" "$rel_live" -m "chore(workflow): $doc 闭项段按尺寸归档 $cnt 条 → $subdir/${STAMP}-archive.md（doc-archive-sweep）" ) 2>&1 | sed 's/^/   /'; then
       echo "   ✅ 归档已自 commit"
     else
-      echo "   ⚠️ 自 commit 失败（归档已落盘，需手动 commit $rel_arch + $rel_live）" >&2
+      echo "   ⚠️ 自 commit 失败（归档已落盘，需手动 commit $rel_arch + ${rel_live}）" >&2
     fi
   fi
 done

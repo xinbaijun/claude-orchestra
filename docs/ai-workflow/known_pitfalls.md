@@ -19,6 +19,56 @@
 
 ---
 
+## 工具链 / Shell 层
+
+<!-- 工作流脚本自身的坑点 -->
+
+### `$var` 紧贴中文/全角字符 → 变量名被吞，展开成空 + 留下残字节
+
+**现象**：board 行、日志摘要里出现乱码，形如 `管家派单 ��jsonl=待补` ——
+本该是 `管家派单 17:23；jsonl=待补`。更隐蔽的后果是**下游 grep 全线失效**：
+BSD grep（macOS）遇到非法 UTF-8 字节序列会直接放弃匹配，于是
+`board refresh` / `board move-history` 报「不在活跃对话段」，
+而板上明明有那一行。
+
+**根因**：bash 在展开 `$hhmm；` 时，把全角分号 `；`（`ef bc 9b`）的首字节
+`ef` 当成了变量名的一部分，去查一个叫 `hhmm\xef` 的变量 —— 未定义，
+于是整段展开为空，只把剩下的 `bc 9b` 两个孤立字节原样留在输出里。
+`（`、`：`、`→` 等全角标点同理。**不报错、不告警**，只是安静地写出坏数据。
+
+**修复**：紧贴非 ASCII 字符的变量一律加花括号。
+
+```bash
+# ❌ 坏
+row="| \`$session\` | $task | 🟢 active | 管家派单 $hhmm；jsonl=$jsonl |"
+echo "❌ 未知 status: $STATUS（仅支持 🟢/🟡/🔴/⚫/⚪）"
+
+# ✅ 好
+row="| \`${session}\` | ${task} | 🟢 active | 管家派单 ${hhmm}；jsonl=${jsonl} |"
+echo "❌ 未知 status: ${STATUS}（仅支持 🟢/🟡/🔴/⚫/⚪）"
+```
+
+**全仓自查**（正则：`$` + 标识符 + 紧跟非 ASCII）：
+
+```bash
+grep -rnP '\$[A-Za-z_][A-Za-z0-9_]*(?=[^\x00-\x7f])' scripts/ init.sh
+# macOS 无 grep -P 时用 python3：
+python3 -c "
+import re,sys,io,glob
+pat=re.compile(r'\\\$([A-Za-z_][A-Za-z0-9_]*)(?=[^\\x00-\\x7f])')
+for f in glob.glob('scripts/**',recursive=True):
+    try: txt=io.open(f,encoding='utf-8').read()
+    except Exception: continue
+    for i,l in enumerate(txt.splitlines(),1):
+        if not l.lstrip().startswith('#') and pat.search(l): print(f,i,l.strip()[:80])
+"
+```
+
+**为什么值得单列一条**：这类 bug 不会让脚本退出非 0，CI 和 `bash -n` 都发现不了，
+只有在「写进状态文件 → 下游 grep 匹配不到」这条链路的末端才暴露成一个
+看起来毫不相干的症状（「板上有行却说找不到」）。中文协调文本越多，命中面越大。
+
+---
 ## UI / 前端层
 
 <!-- UI / 前端框架（Flutter / React / 等）相关的坑点 -->

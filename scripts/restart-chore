@@ -99,7 +99,7 @@ if (( RELOAD == 0 )); then
   for t in "${TARGETS[@]}"; do
     if [[ "$CURRENT_SESSION" == "$t" ]]; then
       cat >&2 <<EOF
-❌ 自杀防御：你正在 $t session 里跑 restart-chore $t（spawn 模式）
+❌ 自杀防御：你正在 $t session 里跑 restart-chore ${t}（spawn 模式）
    第 2 步 tmux kill-session 会杀掉自己。
 
    正确姿势（任选其一）：
@@ -176,7 +176,7 @@ spawn_chore() {
   tmux paste-buffer -t "$name:0"
   sleep 1
   tmux send-keys -t "$name:0" Enter
-  echo "📋 prompt 注入完成（$prompt，$(wc -l < "$prompt") 行）"
+  echo "📋 prompt 注入完成（${prompt}，$(wc -l < "$prompt") 行）"
 
   # Step 10: sentinel register
   sentinel register "$name:0" self-autobatch 5 30
@@ -249,4 +249,4 @@ fi
 
 echo ""
 mode=$([ $RELOAD -eq 1 ] && echo reload || echo spawn)
-echo "✅ restart-chore 完成（targets: ${TARGETS[*]}, mode: $mode）"
+echo "✅ restart-chore 完成（targets: ${TARGETS[*]}, mode: ${mode}）"

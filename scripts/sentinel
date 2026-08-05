@@ -121,7 +121,7 @@ rename_tmux() {
   local loc
   loc=$(locate_tmux_name "$old")
   if [[ -z "$loc" ]]; then
-    echo "❌ 找不到 tmux 名: $old（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION} window）" >&2
+    echo "❌ 找不到 tmux 名: ${old}（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION} window）" >&2
     return 3
   fi
   case "$loc" in
@@ -188,7 +188,7 @@ cmd_start() {
   if daemon_alive; then
     local opid
     opid=$(cat "$PIDFILE")
-    echo "ℹ️ 检测到孤立 daemon pid=$opid（旧架构遗留），先 kill"
+    echo "ℹ️ 检测到孤立 daemon pid=${opid}（旧架构遗留），先 kill"
     kill -TERM "$opid" 2>/dev/null
     sleep 1
     kill -0 "$opid" 2>/dev/null && kill -KILL "$opid" 2>/dev/null
@@ -317,7 +317,7 @@ cmd_register() {
       trust="L2"; deprecated_msg="⚠️ 'manager' target 已废弃 → 转 L2"
       ;;
     *)
-      echo "❌ 未知参数: $arg2（必须 L0 / L1 / L2，或旧 target 名做兼容映射）" >&2
+      echo "❌ 未知参数: ${arg2}（必须 L0 / L1 / L2，或旧 target 名做兼容映射）" >&2
       exit 1
       ;;
   esac
@@ -343,7 +343,7 @@ cmd_register() {
           tier=F1
         fi
       else
-        echo "❌ 未知 tier: $tier_arg（必须 F0-F4 或数字 sec）" >&2
+        echo "❌ 未知 tier: ${tier_arg}（必须 F0-F4 或数字 sec）" >&2
         exit 1
       fi
       ;;
@@ -357,7 +357,7 @@ cmd_register() {
   # 找当前 tmux 端的实际名
   local current_actual_name
   if ! current_actual_name=$(find_actual_name "$name"); then
-    echo "❌ tmux 端找不到 $name（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION} window）" >&2
+    echo "❌ tmux 端找不到 ${name}（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION} window）" >&2
     exit 3
   fi
 
@@ -387,7 +387,7 @@ cmd_unregister() {
 
   local current_actual_name
   if ! current_actual_name=$(find_actual_name "$name"); then
-    echo "❌ 找不到 $name（既不在 tmux 也无 suffix 变体）" >&2
+    echo "❌ 找不到 ${name}（既不在 tmux 也无 suffix 变体）" >&2
     exit 3
   fi
 
@@ -402,7 +402,7 @@ cmd_unregister() {
     echo "❌ rename 失败: $current_actual_name → $base" >&2
     exit 3
   fi
-  echo "✅ unregister $current_actual_name → $base（daemon ≤5s 自动停监督）"
+  echo "✅ unregister $current_actual_name → ${base}（daemon ≤5s 自动停监督）"
 }
 
 cmd_set_freq() {
@@ -420,7 +420,7 @@ cmd_set_freq() {
           exit 1
         fi
       else
-        echo "❌ 未知 freq: $freq_arg（必须 F0-F4 或数字 sec）" >&2
+        echo "❌ 未知 freq: ${freq_arg}（必须 F0-F4 或数字 sec）" >&2
         exit 1
       fi
       ;;
@@ -428,7 +428,7 @@ cmd_set_freq() {
 
   local current_actual_name
   if ! current_actual_name=$(find_actual_name "$name"); then
-    echo "❌ 找不到 $name（先 sentinel register）" >&2
+    echo "❌ 找不到 ${name}（先 sentinel register）" >&2
     exit 3
   fi
 
@@ -442,7 +442,7 @@ cmd_set_freq() {
   local cur_tier=$(echo "$parsed" | awk -F'|' '{print $3}')
 
   if [[ "$cur_tier" == "$new_tier" ]]; then
-    echo "ℹ️ $current_actual_name 已是 tier=$new_tier，无需 rename"
+    echo "ℹ️ $current_actual_name 已是 tier=${new_tier}，无需 rename"
     return 0
   fi
 
@@ -463,14 +463,14 @@ cmd_set_trust() {
     L0|L1|L2) ;;
     L3) new_trust="L2" ;;
     *)
-      echo "❌ 未知 trust: $new_trust（必须 L0 / L1 / L2）" >&2
+      echo "❌ 未知 trust: ${new_trust}（必须 L0 / L1 / L2）" >&2
       exit 1
       ;;
   esac
 
   local current_actual_name
   if ! current_actual_name=$(find_actual_name "$name"); then
-    echo "❌ 找不到 $name（先 sentinel register）" >&2
+    echo "❌ 找不到 ${name}（先 sentinel register）" >&2
     exit 3
   fi
 
@@ -484,7 +484,7 @@ cmd_set_trust() {
   local tier=$(echo "$parsed" | awk -F'|' '{print $3}')
 
   if [[ "$cur_trust" == "$new_trust" ]]; then
-    echo "ℹ️ $current_actual_name 已是 trust=$new_trust，无需 rename"
+    echo "ℹ️ $current_actual_name 已是 trust=${new_trust}，无需 rename"
     return 0
   fi
 

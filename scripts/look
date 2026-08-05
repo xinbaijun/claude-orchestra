@@ -81,7 +81,7 @@ fi
 
 # resolve
 TARGET=$(resolve_target "$INPUT") || {
-  echo "❌ target 不存在: $INPUT（tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
+  echo "❌ target 不存在: ${INPUT}（tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
   exit 2
 }
 

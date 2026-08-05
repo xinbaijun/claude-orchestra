@@ -201,7 +201,7 @@ for f in $all_files; do
   f="${f#${SUBDIR:+$SUBDIR/}}"
   case "$f" in
     ios/*|android/*) need_realdevice=1; realdevice_reasons+=("native: $f") ;;
-    lib/net/*) need_realdevice=1; realdevice_reasons+=("net: $f（接口对接需真机回归）") ;;
+    lib/net/*) need_realdevice=1; realdevice_reasons+=("net: ${f}（接口对接需真机回归）") ;;
     *push*|*notification*) need_realdevice=1; realdevice_reasons+=("push: $f") ;;
     *camera*|*video*|*media_kit*) need_realdevice=1; realdevice_reasons+=("camera/video: $f") ;;
     *iap*|*pay*|*payment*) need_realdevice=1; realdevice_reasons+=("支付: $f") ;;

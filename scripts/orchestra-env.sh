@@ -80,7 +80,7 @@ orch_now() {
   if [ -n "$ORCH_TZ_SPEC" ]; then
     got_off=$(TZ="$ORCH_TZ_SPEC" date '+%z' 2>/dev/null)
     if [ -n "$ORCH_TZ_OFFSET" ] && [ "$got_off" != "$ORCH_TZ_OFFSET" ]; then
-      echo "❌ 取时自检失败：TZ=$ORCH_TZ_SPEC 实得 $got_off，期望 $ORCH_TZ_OFFSET。" >&2
+      echo "❌ 取时自检失败：TZ=$ORCH_TZ_SPEC 实得 ${got_off}，期望 ${ORCH_TZ_OFFSET}。" >&2
       echo "   这通常意味着时区数据缺失导致静默回退。停止写入，不要把该时间写进任何 state。" >&2
       return 1
     fi

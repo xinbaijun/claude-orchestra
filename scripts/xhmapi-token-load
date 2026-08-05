@@ -51,7 +51,7 @@ usage() {
 
 参数：
   <account>             账号短名（如 139 / 178 / test_xxx）
-  --from <log>          指定 log 源（默认 $DEFAULT_LOG）
+  --from <log>          指定 log 源（默认 ${DEFAULT_LOG}）
   --paste               从 stdin 读 token（粘贴模式）
   --list                列已存 token 文件 + payload 摘要
   --verify <account>    校验 token 字段是否对（alg + payload 含 app_login_user_key）
@@ -100,7 +100,7 @@ verify_token() {
   exp_ts=$(echo "$payload_json" | jq -r '.exp // empty' 2>/dev/null)
 
   if [ "$alg" != "HS512" ]; then
-    echo "⚠️  alg=$alg（期望 HS512；如果业务不同请改 verify_token）" >&2
+    echo "⚠️  alg=${alg}（期望 HS512；如果业务不同请改 verify_token）" >&2
   fi
   if [ -z "$user_key" ]; then
     echo "❌ payload 没含 app_login_user_key 字段（如果业务字段不同请改 verify_token）" >&2

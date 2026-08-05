@@ -97,7 +97,7 @@ BODY="${3:-}"
 case "$METHOD" in
   GET|POST|PUT|PATCH|DELETE) ;;
   *)
-    echo "❌ 不支持的 method: $METHOD（仅 GET/POST/PUT/PATCH/DELETE）" >&2
+    echo "❌ 不支持的 method: ${METHOD}（仅 GET/POST/PUT/PATCH/DELETE）" >&2
     exit 1
     ;;
 esac

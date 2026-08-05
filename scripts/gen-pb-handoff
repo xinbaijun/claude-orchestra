@@ -93,7 +93,7 @@ content="${content//'{{OUTPUT}}'/$OUTPUT}"
 content="${content//'{{SESSION}}'/$SESSION}"
 content="${content//'{{PB_JSONL}}'/$PB_JSONL_LINE}"
 printf '%s\n' "$content" > "$FILLED"
-echo "✅ 填好 prompt：$FILLED（$(wc -l < "$FILLED") 行）"
+echo "✅ 填好 prompt：${FILLED}（$(wc -l < "$FILLED") 行）"
 
 # ── --prompt-only 短路：只产 prompt 不 spawn ──────────────────────────────
 if (( PROMPT_ONLY == 1 )); then
