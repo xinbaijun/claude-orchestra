@@ -136,3 +136,82 @@ guard_send_target() {
   done
   return 1
 }
+
+# ── tpush 专用目标解析（回流自源项目）─────────────────────────────────
+#
+# 普通 resolve_target 要求精确命中。但 tpush 的调用方常常只记得任务基名，
+# 记不住当前挂的是 -L0-F1 还是已被 daemon 降到 -L1-F3 —— 后缀本就是会漂的
+# 运行时状态，不该要求人去追。
+#
+# 于是 tpush 走一条额外的「剥后缀 + 剥前缀后按基名比对」通道：**唯一命中才放行**，
+# 多个同基名代际同时存在时 fail closed 并把全部候选交给调用方展示，
+# 绝不替用户猜该发给哪一个。
+
+orch_target_exists() {
+  local target="$1" session window candidate matches=0
+  if [[ "$target" == *:* ]]; then
+    session="${target%%:*}"; window="${target#*:}"
+    [[ "$session" =~ ^[A-Za-z0-9_.-]+$ && "$window" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+    tmux has-session -t "=$session" 2>/dev/null || return 1
+    while IFS= read -r candidate; do
+      [[ "$candidate" == "$window" ]] && matches=$((matches + 1))
+    done < <(tmux list-windows -t "=$session" -F '#W' 2>/dev/null)
+    [[ "$matches" -eq 1 ]]
+  else
+    [[ "$target" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+    tmux has-session -t "=$target" 2>/dev/null
+  fi
+}
+orch_tpush_target_base() {
+  local value="$1" prefix="${ORCH_SESSION_PREFIX:-}"
+  if [[ "$value" =~ ^(.+)-L[0-9]+-F[0-9]+$ ]]; then
+    value="${BASH_REMATCH[1]}"
+  fi
+  if [[ -n "$prefix" && "$value" == "$prefix"* ]]; then
+    value="${value#"$prefix"}"
+  fi
+  printf '%s\n' "$value"
+}
+resolve_tpush_target() {
+  local input="${1:-}" base candidate candidate_base
+  local -a matches=()
+  RESOLVE_CANDIDATES=()
+
+  if resolve_target "$input"; then
+    return 0
+  fi
+  # The ordinary resolver may already have found multiple same-prefix L/F
+  # generations. Recollect them below with the same normalized-equality rule
+  # so the caller can display every candidate while still failing closed.
+  [[ -n "$input" && "${#input}" -le 192 ]] || return 1
+  [[ "$input" != *:* && "$input" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+  base=$(orch_tpush_target_base "$input")
+  [[ -n "$base" ]] || return 1
+
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    candidate_base=$(orch_tpush_target_base "$candidate")
+    [[ "$candidate_base" == "$base" ]] && matches+=("$candidate")
+  done < <(tmux ls -F '#{session_name}' 2>/dev/null)
+
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    candidate_base=$(orch_tpush_target_base "$candidate")
+    [[ "$candidate_base" == "$base" ]] &&
+      matches+=("$ORCH_SERVICE_SESSION:$candidate")
+  done < <(tmux list-windows -t "=$ORCH_SERVICE_SESSION" -F '#W' 2>/dev/null)
+
+  # bash 3.2（macOS 自带）在 set -u 下展开空数组会报 unbound variable，
+  # 必须用 ${arr[@]+"${arr[@]}"} 惯用法兜住「一个候选都没有」这条最常见路径。
+  RESOLVE_CANDIDATES=(${matches[@]+"${matches[@]}"})
+  if ((${#matches[@]} == 1)); then
+    RESOLVE_KIND=fuzzy-prefixless
+    RESOLVE_OUT="${matches[0]}"
+    return 0
+  elif ((${#matches[@]} > 1)); then
+    RESOLVE_KIND=ambiguous
+  else
+    RESOLVE_KIND=none
+  fi
+  return 1
+}

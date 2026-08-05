@@ -38,6 +38,11 @@ ORCH_SESSION_PREFIX="${ORCH_SESSION_PREFIX:-${ORCH_PROJECT_NAME}-}"
 ORCH_BUTLER_SESSION="${ORCH_BUTLER_SESSION:-manager}"
 ORCH_SERVICE_SESSION="${ORCH_SERVICE_SESSION:-${ORCH_SESSION_PREFIX}services}"
 
+# 管家的精确投递目标：独立 session 就是它本身；管家作为服务容器的一个 window
+# 常驻时写成 `<服务 session>:<window>`。transport 层用它做「发给管家」的锚点，
+# 也用它判定 source 身份（防止别的 worker 冒充管家标签）。
+ORCH_BUTLER_TARGET="${ORCH_BUTLER_TARGET:-$ORCH_BUTLER_SESSION}"
+
 # ── CLI / git ──────────────────────────────────────────────────────
 ORCH_CLI_CMD="${ORCH_CLI_CMD:-claude}"
 ORCH_GIT_WRAPPER="${ORCH_GIT_WRAPPER:-git}"

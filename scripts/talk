@@ -1,116 +1,30 @@
-#!/bin/bash
-# talk — 跨对话短消息口语 wrapper（跟 tpush 互补）
+#!/usr/bin/env bash
+# talk — 兼容别名：单条 消息转发到 `tpush -m`，实现只有一份在 tpush。
 #
-# tpush 适合长 prompt 文件 / 任务派单（含 Step 0 撞框防呆）；
-# talk 适合短反馈 / 追问 / 通知一两句话，不带 Step 0。
-#
-# 用法：
-#   talk <session> "<msg>"        单行短消息
-#   talk -h | --help              本帮助
-#
-# 内部 = tmux send-keys -t <session> "<msg>" + sleep 0.3 + Enter，加防呆：
-#   - target 不存在 fail-fast
-#   - butler ambiguous（$ORCH_SERVICE_SESSION / 管家 / butler）→ 显式 $ORCH_BUTLER_SESSION
-#     （治 raw -t 服务容器 session 走 active window 误推别的 window 输入框案例）
-#   - msg 含 \n → 拒绝（多行改 tpush <file>）
-#   - msg > 300 字 → 提示改 tpush 但继续执行
-#   - log audit $ORCH_VAR/audit/talk.log（事后查谁推过啥）
-#
-# 跟 supervisor.md 同款分两步发：msg + sleep + Enter 分开（不连写），
-# 防 cc thinking 时 Enter 被吃掉 → paste 留输入框未 submit。
-#
-# Exit codes:
-#   0  推送成功
-#   1  参数错 / msg 含换行
-#   2  target session 不存在
-#   3  前缀闸拒绝（target 非 ^$ORCH_SESSION_PREFIX 且不在后端白名单；加 --force 强发）
+# 旧接口: talk [--no-verify] [--force] <session> "<msg>"
+# --no-verify 仍为兼容 no-op；--force 透传。守门失败 exit 码随 tpush 为 6
+# （旧 talk 为 3），其余 exit 语义一致（2 target / 4 未确认）。
 
-set -uo pipefail
+set -euo pipefail
 
-# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
-source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+FWD=()
+while true; do
+  case "${1:-}" in
+    --no-verify)
+      echo "ℹ️ --no-verify 为兼容 no-op；仍执行 fail-closed 提交确认" >&2
+      shift ;;
+    --force) FWD+=(--force); shift ;;
+    *) break ;;
+  esac
+done
 
-mkdir -p "$ORCH_VAR/audit" 2>/dev/null
-
-# ── resolve_target + guard_send_target 共享 lib（治 daemon F 自适应降频致旧后缀名失效 +
-#    前缀闸防误发非本项目 session）。resolve_target 不 echo，结果走全局 RESOLVE_OUT。
-# shellcheck source=/dev/null
-source "$(dirname "$(readlink -f "$0")")/resolve-target.sh"
-
-# leading flag：--force 跳过前缀闸（强发非本项目 / 非白名单 target）
-FORCE=0
-if [[ "${1:-}" == "--force" ]]; then FORCE=1; shift; fi
-
-if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
-  cat <<EOF
-用法: talk [--force] <session> "<msg>"
-  跨对话短消息口语（单行，含 backticks/中文/引号安全）
-
-跟 tpush 的区别：
-  tpush <s> <file>  — 长 prompt / 任务派单（含 Step 0 撞框防呆）
-  talk  <s> "<msg>" — 短反馈 / 追问 / 通知一两句话
-
-防呆：
-  - session 不存在 → fail-fast
-  - butler ambiguous（$ORCH_SERVICE_SESSION / 管家 / butler）→ 显式 $ORCH_BUTLER_SESSION
-  - msg 含 \n → 拒（多行改 tpush）
-  - msg > 300 字 → 提示但继续
-
-例：
-  talk chore-runner "刚才 push 的 .prompts/foo.md 跑完告诉我"
-  talk butler "📢 some-worker /done 完工 ⚪；可 kill"
-  talk ${ORCH_SESSION_PREFIX}some-worker "你能把那个改回去吗"
-EOF
+if [[ $# -lt 1 || "${1:-}" == -h || "${1:-}" == --help ]]; then
+  cat <<'HELP'
+用法: talk [--no-verify] [--force] <session> "<msg>"
+  兼容别名，等价于 tpush [--force] <session> -m "<msg>"。
+HELP
   exit 1
 fi
+[[ $# -eq 2 ]] || { echo "❌ 用法: talk <session> \"<msg>\"" >&2; exit 1; }
 
-if [[ $# -lt 2 ]]; then
-  echo "❌ 用法: talk <session> \"<msg>\"" >&2
-  exit 1
-fi
-
-INPUT="$1"
-MSG="$2"
-
-# 拒多行
-if [[ "$MSG" == *$'\n'* ]]; then
-  echo "❌ msg 含换行 —— 多行内容请用 tpush <session> <file>" >&2
-  exit 1
-fi
-
-# 解析 target（结果走全局 RESOLVE_OUT，不污染 stdout）
-resolve_target "$INPUT" || {
-  echo "❌ target 不存在: ${INPUT}（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
-  exit 2
-}
-SESSION="$RESOLVE_OUT"
-
-# 前缀闸：默认只放行 ^$ORCH_SESSION_PREFIX + 后端白名单；非白名单非本项目拒绝（防误发污染别人输入框）。
-# --force 跳过（强发后端/外部 session，audit log 标 forced 便于回查）。
-GUARD_TAG=""
-if [[ "$FORCE" == "1" ]]; then
-  GUARD_TAG=" forced"
-else
-  if ! guard_send_target "$SESSION"; then
-    echo "❌ 目标 $SESSION 不是本项目对话，也不在后端白名单。确认要发给后端/外部 session 请加 --force" >&2
-    exit 3
-  fi
-  [[ "$GUARD_REASON" == "backend-whitelist" ]] && GUARD_TAG=" backend-target"
-fi
-
-# msg 长度提醒
-msg_len=${#MSG}
-if (( msg_len > 300 )); then
-  echo "⚠️ msg ${msg_len} 字超 300 阈值 —— 长内容建议改 tpush <s> <file>（继续执行）" >&2
-fi
-
-# 发送：msg + sleep + Enter 分两步（教训：cc thinking 时
-# 连写 Enter 会被吃 → paste 留输入框未 submit）
-tmux send-keys -t "$SESSION" -- "$MSG"
-sleep 0.3
-tmux send-keys -t "$SESSION" Enter
-
-# audit log（best-effort，挂载失败不阻断）
-echo "$(date '+%F %T') talk$GUARD_TAG $SESSION ${msg_len}c: ${MSG:0:80}" >> "$ORCH_VAR/audit/talk.log" 2>/dev/null || true
-
-echo "✅ talk → $SESSION (${msg_len}c)${GUARD_TAG:+ [$GUARD_TAG ]}"
+exec "$(dirname "$(readlink -f "$0")")/tpush" ${FWD[@]+"${FWD[@]}"} "$1" -m "$2"

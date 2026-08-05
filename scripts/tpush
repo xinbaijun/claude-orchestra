@@ -1,80 +1,245 @@
-#!/bin/bash
-# tpush — 给现存 cc worker push prompt（load-buffer + paste-buffer + Enter 三件套）
+#!/usr/bin/env bash
+source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+# tpush — verified prompt delivery (file or inline message).
 #
-# Step 0 防呆：检查目标是否在权限框（cc 1/2/3 选项选择器），命中
-# fail-fast 不真 push —— cc 权限选择器会吃 paste / 把多行 markdown 误解析为
-# 按键，任务直接丢。
-#
-# 用法：
-#   tpush <session> <prompt-file>          # 默认带 Step 0 防呆 + 前缀闸
-#   tpush <session> <prompt-file> --force  # 跳过 Step 0 权限框检测 + 前缀闸（紧急 / 后端外部 case）
-#
-# 前缀闸：默认只放行 ^$ORCH_SESSION_PREFIX 项目对话 + 后端白名单（backend-whitelist.conf）；
-#   命中非白名单非本项目目标直接拒绝 exit 6。确认要发后端/外部 session 加 --force。
-#
-# Exit codes:
-#   0  成功
-#   1  prompt 文件不存在
-#   2  session 不存在
-#   3  目标在权限框等待批准
-#   6  前缀闸拒绝（target 非 ^$ORCH_SESSION_PREFIX 且不在后端白名单；加 --force 强发）
+# Usage: tpush [--force] [--wait <sec>] <target> <prompt-file>
+#        tpush [--force] [--wait <sec>] <target> -m "<message>"
+# 位置第 2 参必须是已存在文件（否则 exit 5），不再做 inline 猜测；
+# inline 文本（单行/多行均可）一律显式 -m。
+# --force 只绕过非本项目目标守门并留审计，永不绕过 prompt 校验、
+# 状态闸、readback 或 submit 证明。
+# target 可省略配置的 session 前缀和当前/旧 L/F 档位；只接受归一化后
+# 唯一命中的 live target，多个候选仍 fail closed，不做任意子串匹配。
+# 目标只要有可证明的空/placeholder composer，即使模型仍在工作也直接作为
+# queued follow-up 投递；只有没有可用 composer（state=busy/unknown）才在
+# --wait 窗口内轮询重投（缺省 ${ORCH_TPUSH_WAIT:-300} 秒，每 5 秒一试）。
+# 窗口耗尽不强投：-m 正文落 spool 保底后 exit 4。--wait 0 恢复单次即判。
+# paste 已发出但回读证明拿不到（unknown/busy）时按 fail-open 仍发送 Enter
+#（2026-08-01 用户拍板：断链危害大于未证明提交）；choice/fatal modal 与
+# fold-* 内容改动证据仍零按键 fail closed。
+# Exit: 1 用法, 2 target 不存在/不精确, 4 未获可靠提交确认,
+#       5 文件不存在, 6 非本项目目标守门。
 
 set -euo pipefail
 
-# runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
-source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
-
-INPUT="${1:?用法: tpush <session> <prompt-file> [--force]}"
-PROMPT="${2:?用法: tpush <session> <prompt-file> [--force]}"
-FORCE="${3:-}"
-
-# ── resolve_target + guard_send_target 共享 lib（治 daemon F 自适应降频致旧后缀名失效 +
-#    前缀闸防误发非本项目 session）。resolve_target 不 echo，结果走全局 RESOLVE_OUT。
-# shellcheck source=/dev/null
-source "$(dirname "$(readlink -f "$0")")/resolve-target.sh"
-
-if [[ ! -f "$PROMPT" ]]; then
-  echo "❌ prompt 文件不存在: $PROMPT" >&2
+usage() {
+  cat >&2 <<'HELP'
+用法: tpush [--force] [--wait <sec>] <target> <prompt-file>
+      tpush [--force] [--wait <sec>] <target> -m "<message>"
+  第 2 位置参数必须是已存在文件；inline 文本请显式用 -m（支持多行）。
+  target 可省略 ${SESSION_PREFIX} 前缀和 -L<n>-F<n> 档位；归一化后必须唯一命中。
+HELP
   exit 1
+}
+
+FORCE=0
+WAIT="${ORCH_TPUSH_WAIT:-300}"
+POLL=5
+MSG=
+MSG_SET=0
+POS=()
+while (($#)); do
+  case "$1" in
+    --force) FORCE=1; shift ;;
+    --wait)
+      [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "❌ --wait 需要非负秒数" >&2; exit 1; }
+      WAIT="$2"; shift 2 ;;
+    -m)
+      [[ $# -ge 2 ]] || { echo "❌ -m 需要消息正文" >&2; exit 1; }
+      MSG="$2"; MSG_SET=1; shift 2 ;;
+    -h|--help) usage ;;
+    --) shift; while (($#)); do POS+=("$1"); shift; done ;;
+    -*) echo "❌ 未知参数: $1" >&2; usage ;;
+    *) POS+=("$1"); shift ;;
+  esac
+done
+
+if ((MSG_SET)); then
+  ((${#POS[@]} == 1)) || usage
+  [[ -n "$MSG" ]] || { echo "❌ msg 不能为空" >&2; exit 1; }
+else
+  ((${#POS[@]} == 2)) || usage
+fi
+INPUT="${POS[0]}"
+
+_RT_LIB="$(dirname "${BASH_SOURCE[0]}")/resolve-target.sh"
+[[ -f "$_RT_LIB" ]] || _RT_LIB="$ORCH_ROOT/scripts/resolve-target.sh"
+# shellcheck source=/dev/null
+source "$_RT_LIB"
+_PT_LIB="$(dirname "${BASH_SOURCE[0]}")/prompt-transport.sh"
+[[ -f "$_PT_LIB" ]] || _PT_LIB="$ORCH_ROOT/scripts/prompt-transport.sh"
+# shellcheck source=/dev/null
+source "$_PT_LIB"
+# Codex/Claude 在工作中仍会呈现可编辑 composer；对 tpush/talk 来说这就是
+# queued-follow-up 入口。transport 仍要求空/placeholder composer、byte-exact
+# paste ownership 和 submit 证明；已有用户草稿不会被合并或覆盖。
+PROMPT_TRANSPORT_ALLOW_BUSY_COMPOSER=1
+# 用户拍板（2026-08-01）：投递链路断掉的危害大于一次未证明的提交。paste 已
+# 发出而回读证明拿不到（unknown/busy）时仍按 Enter（fail-open）；choice/fatal
+# modal 与 fold-* 内容改动证据仍 fail closed，pre-paste 各闸不变。
+PROMPT_TRANSPORT_UNPROVEN_SUBMIT=1
+_BN_LIB="$(dirname "${BASH_SOURCE[0]}")/lib/board/lib.sh"
+[[ -f "$_BN_LIB" ]] || _BN_LIB="$ORCH_ROOT/scripts/lib/board/lib.sh"
+# shellcheck source=/dev/null
+source "$_BN_LIB"
+
+if ((MSG_SET == 0)); then
+  PROMPT="${POS[1]}"
+  if [[ ! -f "$PROMPT" ]]; then
+    echo "❌❌ tpush 投递失败：第2参不是已存在文件（exit 5）；inline 文本请用 -m \"<message>\"" >&2
+    exit 5
+  fi
 fi
 
-resolve_target "$INPUT" || {
-  echo "❌ target 不存在: ${INPUT}（既不是独立 session 也不是 ${ORCH_SERVICE_SESSION}:<window>；tmux ls / tmux list-windows -t ${ORCH_SERVICE_SESSION} 看下）" >&2
+resolve_tpush_target "$INPUT" || {
+  if [[ "$RESOLVE_KIND" == ambiguous && ${#RESOLVE_CANDIDATES[@]} -gt 0 ]]; then
+    echo "❌ target 归一化后命中多个 live 候选: $INPUT" >&2
+    printf '   - %s\n' "${RESOLVE_CANDIDATES[@]}" >&2
+  else
+    echo "❌ target 不存在或不精确: $INPUT" >&2
+  fi
   exit 2
 }
 SESSION="$RESOLVE_OUT"
 
-# 前缀闸：默认只放行 ^$ORCH_SESSION_PREFIX + 后端白名单，防手滑误发非项目对话污染别人输入框。
-# 复用 --force（同时跳过本闸 + 下方 Step 0 权限框检测）；backend-target 命中记一行提示。
+# P2-1（2026-08-01 review c2 实证）：sentinel L/F 后缀漂移发生在 paste→Enter
+# 窗口内时，按名 target 断链、正文滞留。解析成功后立即钉住 rename-immune 的
+# tmux pane id，投递全程用它。钉住必须过反向一致性校验（pane id 反查的
+# session 名 == 解析名），防止 display-message 异常输出把投递指向他处；
+# 校验不过或取不到（极端 race）回退按名，保持旧语义由状态闸兜底。
+# 守门/锁/审计/标签仍用解析出的 session 名。
+_exact_now=$(prompt_transport_exact_target "$SESSION" 2>/dev/null) || _exact_now=""
+PANE_ID=""
+[[ -z "$_exact_now" ]] ||
+  PANE_ID=$(tmux display-message -p -t "$_exact_now" '#{pane_id}' 2>/dev/null || true)
+if [[ "$PANE_ID" =~ ^%[0-9]+$ ]]; then
+  _pane_session=$(tmux display-message -p -t "$PANE_ID" '#{session_name}' 2>/dev/null || true)
+  [[ "$_pane_session" == "${SESSION%%:*}" ]] || PANE_ID=""
+else
+  PANE_ID=""
+fi
+TRANSPORT_TARGET="${PANE_ID:-$SESSION}"
+
+ORCH_VAR="${ORCH_VAR:-$ORCH_ROOT/var}"
+mkdir -p "$ORCH_VAR/audit"
 GUARD_TAG=""
-if [[ "$FORCE" == "--force" ]]; then
-  GUARD_TAG=" forced"
+if ((FORCE)); then
+  GUARD_TAG=forced
 else
   if ! guard_send_target "$SESSION"; then
-    echo "❌ 目标 $SESSION 不是本项目对话，也不在后端白名单。确认要发给后端/外部 session 请加 --force" >&2
+    echo "❌ 目标 ${SESSION} 不是本项目 session 前缀或通信白名单；确认强发请加 --force" >&2
     exit 6
   fi
-  [[ "$GUARD_REASON" == "backend-whitelist" ]] && GUARD_TAG=" backend-target"
+  [[ "$GUARD_REASON" != backend-whitelist ]] || GUARD_TAG=backend-target
 fi
 
-# Step 0: 权限框检测（--force 跳过）
-if [[ "$FORCE" != "--force" ]]; then
-  tail=$(tmux capture-pane -t "$SESSION" -p 2>/dev/null | tail -8)
-  if echo "$tail" | grep -qE 'Do you want to proceed\?|Yes, and don.t ask again|Yes, allow all edits during this session|❯[[:space:]]+1\.[[:space:]]Yes|❯[[:space:]]+2\.[[:space:]]No'; then
-    cat >&2 <<EOF
-⚠️  $SESSION 正在权限框等待批准，push 不安全
-    原因：${ORCH_CLI_CMD} 权限选择器会吃 paste / 把多行 markdown 误解析为按键，任务直接丢
-    选项：
-      1. tmux attach -t $SESSION  → 批准权限 → 再 tpush
-      2. tpush $INPUT $PROMPT --force（跳过检查，仅紧急 case）
-EOF
-    exit 3
+_src_raw=$(prompt_transport_source_identity)
+SRC_BASE=$(board_basename "${_src_raw:-unknown}")
+[[ -n "$SRC_BASE" ]] || SRC_BASE=unknown
+if [[ "$SESSION" == *:* ]]; then _dst_raw="${SESSION#*:}"; else _dst_raw="$SESSION"; fi
+DST_BASE=$(board_basename "$_dst_raw")
+TAG="[${SRC_BASE} → ${DST_BASE}]"
+
+PUSH_FILE=$(umask 077; mktemp "${PROMPT_TRANSPORT_TMPDIR:-${TMPDIR:-/tmp}}/orch-tpush.XXXXXX")
+cleanup_tpush() { rm -f -- "$PUSH_FILE"; }
+trap cleanup_tpush EXIT
+if ((MSG_SET)); then
+  # 单条消息与旧 talk byte 兼容：标签换行正文、无空行、无尾换行。
+  printf '%s\n%s' "$TAG" "$MSG" >"$PUSH_FILE"
+  msg_len=${#MSG}
+  ((msg_len <= 2000)) || echo "⚠️ msg ${msg_len} 字超 2000；超长内容建议改用文件投递（继续）" >&2
+  EXCERPT="${MSG:0:80}"
+else
+  { printf '%s\n\n' "$TAG"; cat "$PROMPT"; } >"$PUSH_FILE"
+  EXCERPT="$PROMPT"
+fi
+
+audit_log() { # $1=结果字段（FAIL: / submit=…）
+  printf '%s tpush %s mode=%s attempts=%s %s %s: %s\n' \
+    "$(TZDIR=/usr/share/zoneinfo TZ=Asia/Shanghai date '+%F %T')" \
+    "$SESSION" "$([[ $MSG_SET == 1 ]] && echo msg || echo file)" "$ATTEMPTS" \
+    "$1" "$GUARD_TAG" "$EXCERPT" >>"$ORCH_VAR/audit/tpush.log" 2>/dev/null || true
+}
+
+# ── 同目标发送互斥 ───────────────────────────────────────────────
+# 两个发送方同时对同一目标 paste 会在 composer 里拼接混杂（2026-07-24
+# E9 真机实证：双方 byte 证明双双失败、零 Enter，但两条都没送达且残留
+# 混合正文）。per-target flock 让同 host 并发发送自然串行。
+LOCK_DIR="$ORCH_VAR/lock"
+mkdir -p "$LOCK_DIR"
+exec 9>"$LOCK_DIR/tpush-${SESSION//[^A-Za-z0-9_.-]/_}.lock"
+if ! flock -w $((WAIT + 30)) 9; then
+  echo "❌ 同目标已有另一投递进行中，等锁 $((WAIT + 30))s 超时: $SESSION" >&2
+  if ((MSG_SET)); then
+    SPOOL_DIR="$ORCH_VAR/spool/tpush"
+    mkdir -p "$SPOOL_DIR"
+    SPOOL_FILE=$(umask 077; mktemp \
+      "$SPOOL_DIR/$(TZDIR=/usr/share/zoneinfo TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')-${SESSION//[^A-Za-z0-9_.-]/_}.XXXXXX")
+    printf '%s\n' "$MSG" >"$SPOOL_FILE"
+    echo "📥 正文已落 spool，未丢失：$SPOOL_FILE" >&2
   fi
+  exit 4
 fi
 
-tmux load-buffer "$PROMPT"
-tmux paste-buffer -t "$SESSION"
-sleep 0.5  # CLI 消化 paste 后再 Enter 防时序 race（thinking 时 Enter 被吃掉 paste 留 buffer）
-tmux send-keys -t "$SESSION" Enter
+# ── 投递 + 排队重投 ─────────────────────────────────────────────
+# 只重试 paste 前零按键拒发且状态为暂时态（busy/unknown/choice——
+# 模型忙、别人草稿未清、弹窗未处理，都可能随时间自行好转）的失败；
+# fatal/宽度闸等不因等待好转，以及任何 paste 后失败，均立即终局。
+ATTEMPTS=0
+_started=$SECONDS
+while :; do
+  ATTEMPTS=$((ATTEMPTS + 1))
+  rc=0
+  prompt_transport_send "$TRANSPORT_TARGET" "$PUSH_FILE" || rc=$?
+  ((rc != 0)) || break
+  state="${PROMPT_TRANSPORT_STATE:-unknown}"
+  if ((rc == 2)) && prompt_transport_transient_state "$state" &&
+     ((${PROMPT_TRANSPORT_SUBMIT_ATTEMPTS:-0} == 0)) &&
+     ((SECONDS - _started + POLL <= WAIT)); then
+    ((ATTEMPTS > 1)) ||
+      echo "⏳ 目标暂不可投（state=$state），排队等待重投：≤${WAIT}s，每 ${POLL}s 一试" >&2
+    sleep "$POLL"
+    continue
+  fi
+  keys="${PROMPT_TRANSPORT_SUBMIT_ATTEMPTS:-0}"
+  result="${PROMPT_TRANSPORT_RESULT:-}"
+  audit_log "FAIL state=$state result=$result keys=$keys rc=$rc"
+  echo "❌ tpush 未获可靠提交确认: $SESSION（state=$state result=$result keys=$keys, attempts=$ATTEMPTS）" >&2
+  if ((MSG_SET)); then
+    SPOOL_DIR="$ORCH_VAR/spool/tpush"
+    mkdir -p "$SPOOL_DIR"
+    SPOOL_FILE=$(umask 077; mktemp \
+      "$SPOOL_DIR/$(TZDIR=/usr/share/zoneinfo TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')-${SESSION//[^A-Za-z0-9_.-]/_}.XXXXXX")
+    printf '%s\n' "$MSG" >"$SPOOL_FILE"
+    echo "📥 正文已落 spool，未丢失：$SPOOL_FILE" >&2
+    RETRY_SRC="\"$SPOOL_FILE\""
+  else
+    RETRY_SRC="\"$PROMPT\""
+  fi
+  # 重投指引按「是否已发过按键」分级：Enter 已按下时消息可能实际已送达，
+  # 盲目重投会造成重复；零按键拒发才可以放心重投。
+  if ((keys > 0)); then
+    echo "⚠️ 提交键已发送但未获确认——消息可能已送达，也可能仍留在目标输入框。" >&2
+    echo "👉 请先 look $SESSION 确认这条消息是否已出现在目标对话/输入框；" >&2
+    echo "   只有确认没送达并清理残留后才重投：tpush $SESSION $RETRY_SRC" >&2
+  elif ((rc == 1)); then
+    echo "⚠️ paste 后未获证明——正文可能已贴入目标输入框但未提交。" >&2
+    echo "👉 请先 look $SESSION 检查输入框残留；确认干净后重投：tpush $SESSION $RETRY_SRC" >&2
+  elif [[ "$state" == ready ]]; then
+    echo "👉 零按键拒发（目标未被改动）。拒发原因是内容闸（见上方具体报错，如超宽行内的连续/行尾空格），与目标忙闲无关；修正内容后重投：tpush $SESSION $RETRY_SRC" >&2
+  else
+    echo "👉 零按键拒发（目标未被改动）。请 look $SESSION 查看现场（state=$state 的原因），确认空闲后重投：tpush $SESSION $RETRY_SRC" >&2
+  fi
+  exit 4
+done
 
-echo "✅ pushed $(wc -l < "$PROMPT") 行 → $SESSION${GUARD_TAG}"
+audit_log "submit=$PROMPT_TRANSPORT_RESULT paste=${PROMPT_TRANSPORT_PASTE_PROOF:-unknown}"
+if ((MSG_SET)); then
+  printf '✅ tpush → %s (%sc, bytes=%s sha256=%s, submit=%s, attempts=%s)\n' \
+    "$SESSION" "$msg_len" "$PROMPT_TRANSPORT_BYTES" \
+    "$PROMPT_TRANSPORT_SHA256" "$PROMPT_TRANSPORT_RESULT" "$ATTEMPTS"
+else
+  printf '✅ pushed %s 行 → %s（bytes=%s sha256=%s submit=%s attempts=%s）\n' \
+    "$(wc -l <"$PROMPT")" "$SESSION" "$PROMPT_TRANSPORT_BYTES" \
+    "$PROMPT_TRANSPORT_SHA256" "$PROMPT_TRANSPORT_RESULT" "$ATTEMPTS"
+fi
