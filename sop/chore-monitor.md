@@ -35,8 +35,8 @@ sentinel start
 # 4. 把 chore-monitor 自己也 register（特殊：chore-monitor 监督自己路由到 manager，避免自己挂了没人救）
 sentinel register chore-monitor:0 manager 8 60
 
-# 5. 自动 board_register
-board_register chore-monitor "service worker — 安全权限框自动批 + 例外事件 push 管家" "$(myjsonl chore-monitor | cut -c1-8)"
+# 5. 自动 board register
+board register chore-monitor "service worker — 安全权限框自动批 + 例外事件 push 管家" "$(myjsonl chore-monitor | cut -c1-8)"
 ```
 
 ---
@@ -65,7 +65,7 @@ chore-monitor 是**监督者**（自动批 + 报告管家）。如果还想要�
 ```bash
 tspawn chore-runner ${PROJECT_ROOT}/scripts/.prompts-templates/chore-runner.md
 sentinel register chore-runner:0 chore-monitor 8 60
-board_register chore-runner "service worker — 接 tpush 干杂活" "$(myjsonl chore-runner | cut -c1-8)"
+board register chore-runner "service worker — 接 tpush 干杂活" "$(myjsonl chore-runner | cut -c1-8)"
 ```
 
 两个 service worker 并存：

@@ -109,9 +109,9 @@ tspawn --task "<子任务描述>" ${SESSION_PREFIX}<projectx>-<subtask> .prompts
 ```
 
 - 来源检验自动放行（你是 PB，目标在命名空间内）。
-- `board_register` 自动落地（子对话进 board）。
+- `board register` 自动落地（子对话进 board）。
 - sentinel daemon 按 tmux 名后缀自动拾取监督。
-- **spawn 成功后脚本自动静默记 log**：append `var/pb-lifecycle.log` 一行 `🐣 派出 | <你> → <子>`（**不 talk 真管家**：多 PB 并发刷屏占管家上下文，且跟 board 重复——`board_register` 已有实时态）。board 给实时态、log 给历史，真管家要看走 `/peek`。你不用手动操作，焊在脚本里。
+- **spawn 成功后脚本自动静默记 log**：append `var/pb-lifecycle.log` 一行 `🐣 派出 | <你> → <子>`（**不 talk 真管家**：多 PB 并发刷屏占管家上下文，且跟 board 重复——`board register` 已有实时态）。board 给实时态、log 给历史，真管家要看走 `/peek`。你不用手动操作，焊在脚本里。
 - prompt 起草：可自己写 `.prompts/<name>.md`，或走 `dispatch-prep-scout` 机械摸排骨架（跟真管家派单同工具）。**prompt 里 worker 的落档路径必须写 `<projectx>/docs/...`**（见 §5 文档落位铁律），别让产物落 root `docs/`。**prompt 里还要写明完工动作**：report 你（汇报含 session 名 / 主 commit / 一句话成果 / jsonl 前缀 4 要素）+ 往项目变更历史档 append 一条条目（只写不读历史档，格式照 ORCHESTRA.md 模板；**推荐 `changes-append <projectx> "<标题>"` 正文 heredoc 进**——自动定位插入点 + 超阈自动归档，落 `docs/ai-workflow/<projectx>-claude_changes.md`；单项目仓也可用 `changes-append central` 走中央档），然后**待命等你收回——不自 kill**。
 
 **越界示例**（会被拒）：你是 `${SESSION_PREFIX}projectx`，`tspawn ${SESSION_PREFIX}otherthing-x` → exit 5。需要跨命名空间 → `talk` 真管家。
@@ -120,7 +120,7 @@ tspawn --task "<子任务描述>" ${SESSION_PREFIX}<projectx>-<subtask> .prompts
 
 **回收前核一眼变更留痕**：子 worker 完工（有代码/文档改动的）应已往项目变更历史档 append 了一条（§3 完工动作）——漏了让它补一条再收，或你代补（append-only，不读不整理；`changes-append <projectx>` 一发）。纯调研/讨论无改动的跳过。
 
-**回收权在你**：子 worker 完工的尾步是 report 你，**它不自 kill**——你核对 report + 留痕后 `kill-worker` 收回。漏收有 daemon board-sweep「⚪ + 30min idle」兜底，但主路是你收。
+**回收权在你**：子 worker 完工的尾步是 report 你，**它不自 kill**——你核对 report + 留痕后 `kill-worker` 收回。漏收有 daemon board sweep「⚪ + 30min idle」兜底，但主路是你收。
 
 **但「report 你」= 申请验收，不等于可以直接收**。收回前必须走完这一段（与真管家同规，见 `sop/dispatch.md`「验收流程」）：
 
@@ -139,8 +139,8 @@ kill-worker ${SESSION_PREFIX}<projectx>-<subtask>-L<n>-F<n> '- YYYY-MM-DD ⚪ `<
 ```
 
 - summary 必含 ⚪/✅/❌（脚本强制）。
-- `board_move_to_history` 自动（活跃段 → 历史段）。
-- **kill 后脚本自动静默记 log**：append `var/pb-lifecycle.log` 一行 `🪦 回收 | <你> ← <子>`（对称开始点，**不 talk 真管家**；`board_move_to_history` 已有实时态）。焊在脚本里。
+- `board move-history` 自动（活跃段 → 历史段）。
+- **kill 后脚本自动静默记 log**：append `var/pb-lifecycle.log` 一行 `🪦 回收 | <你> ← <子>`（对称开始点，**不 talk 真管家**；`board move-history` 已有实时态）。焊在脚本里。
 
 ## 4.5 阶段收工 SOP（整个项目封存）→ 走 `/项目收工`
 
@@ -161,7 +161,7 @@ kill-worker ${SESSION_PREFIX}<projectx>-<subtask>-L<n>-F<n> '- YYYY-MM-DD ⚪ `<
 - **唯一例外（「状态族」）**：项目的管家状态文件——`<projectx>-decisions.md` / `<projectx>-PB-handoff.md` / `<projectx>-claude_changes.md` / resume_here / pending_questions / pending_tests / 项目板——集中在状态层 `docs/ai-workflow/`（协调桥梁统一落位，**有意为之**，见 §5.5；多仓编队形态的两层状态层见 README 演进番外）。
 - **派单时**：写 `.prompts/<name>.md` 给 worker，落档路径**显式写 `<projectx>/docs/...`**，别让 worker 按老习惯往 root `docs/` 写。`dispatch-prep-scout` 骨架里的路径也核对一遍。
 - 怎么定 `<projectx>/docs/` 子目录：feature 设计 → `feature-design/`、audit/propose/调研报告 → `reports/`、对外交接/接口文档 → 按项目约定建目录（详 ORCHESTRA.md「文档目录约定」段）。
-- 子对话的 board 登记 / 时间戳刷新走标准机制（`board_register` / `board_refresh_timestamp` 自动）。
+- 子对话的 board 登记 / 时间戳刷新走标准机制（`board register` / `board refresh` 自动）。
 - 你自己维护一份项目进度文档（如 `<projectx>/docs/feature-design/<projectx>-progress.md`），到拍板点 / 完一批 / STUCK → `talk` 用户（不刷屏）。
 - 平时闷头推进，不主动中途汇报（跟普通 worker 同纪律）。
 

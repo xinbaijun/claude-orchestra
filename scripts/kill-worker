@@ -7,7 +7,7 @@
 #
 # 两件套（sentinel unregister 已删：tmux 名作真相后 kill-session 后 discover_workers 自然找不到）：
 #   1. tmux kill-session -t <session>          释放 tmux session
-#   2. board_move_to_history <session> "..."   活跃段删 + 历史段顶部插（已存在跳过，race 友好）
+#   2. board move-history <session> "..."   活跃段删 + 历史段顶部插（已存在跳过，race 友好）
 #
 # 替代 LLM 现造的三句 raw 命令（butler 多次 kill-session 实测全部三件配套）。
 #
@@ -46,7 +46,7 @@ if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
 
 两件套：
   1. tmux kill-session
-  2. board_move_to_history（活跃→历史段）
+  2. board move-history（活跃→历史段）
 
 例：
   kill-worker ${ORCH_SESSION_PREFIX}app-slim '- 2026-06-05 ⚪ \`${ORCH_SESSION_PREFIX}app-slim\` — Phase 3 完工，commit a1b2c3d'
@@ -70,7 +70,7 @@ SUMMARY="$2"
 # resolve：精确名 miss → 剥 -L<n>-F<n> 后缀按基名匹配 live session（治 daemon -F 漂移）。
 # resolve 失败 = 真不存在；resolved 名进下面守卫 + fuzzy 分支。
 resolve_target "$INPUT" || {
-  echo "❌ session 不存在: $INPUT（tmux ls 看下；名字打错？daemon 改了 -F 后缀致旧名失效但基名也没匹到？）" >&2
+  echo "❌ session 不存在: ${INPUT}（tmux ls 看下；名字打错？daemon 改了 -F 后缀致旧名失效但基名也没匹到？）" >&2
   exit 2
 }
 SESSION="$RESOLVE_OUT"
@@ -78,7 +78,7 @@ SESSION="$RESOLVE_OUT"
 # session 名校验：拒服务 session（在 resolved 名上跑，防 fuzzy/passthrough 命中服务 window）
 case "$SESSION" in
   "${ORCH_SERVICE_SESSION}"|chore-runner|chore-monitor|butler|"${ORCH_SERVICE_SESSION}":*)
-    echo "❌ 拒绝 kill 服务 session: $SESSION（butler / chore-runner / chore-monitor / ${ORCH_SERVICE_SESSION} 是常驻 service worker）" >&2
+    echo "❌ 拒绝 kill 服务 session: ${SESSION}（butler / chore-runner / chore-monitor / ${ORCH_SERVICE_SESSION} 是常驻 service worker）" >&2
     exit 2
     ;;
 esac
@@ -86,7 +86,7 @@ esac
 # 前缀围栏：只允许 kill $ORCH_SESSION_PREFIX 前缀 session。worker 都是该前缀（tspawn 强制前缀）；
 # 防误 kill 别人的非前缀 session —— $ORCH_SESSION_PREFIX 前缀才是本项目的对话。
 if [[ "$SESSION" != "$ORCH_SESSION_PREFIX"* ]]; then
-  echo "❌ 拒绝 kill 非 ${ORCH_SESSION_PREFIX} 前缀 session: $SESSION（${ORCH_SESSION_PREFIX} 前缀才是本项目的；别的可能是别人的对话，不动）" >&2
+  echo "❌ 拒绝 kill 非 ${ORCH_SESSION_PREFIX} 前缀 session: ${SESSION}（${ORCH_SESSION_PREFIX} 前缀才是本项目的；别的可能是别人的对话，不动）" >&2
   exit 2
 fi
 
@@ -100,7 +100,7 @@ if [[ "${RESOLVE_KIND:-}" == "fuzzy" ]]; then
   _cands=$(tmux ls -F '#{session_name}' 2>/dev/null | grep -E "^${_base}-L[012]-F[0-4]$")
   _n=$(printf '%s\n' "$_cands" | grep -c . || true)
   if (( _n == 1 )); then
-    echo "ℹ️  resolved: $INPUT → $SESSION（基名唯一命中，直接 kill）"
+    echo "ℹ️  resolved: $INPUT → ${SESSION}（基名唯一命中，直接 kill）"
     echo "$(date '+%F %T') kill-worker $INPUT FUZZY-UNIQUE → $SESSION" >> /tmp/kill-worker.log 2>/dev/null || true
   else
     cat >&2 <<EOF
@@ -115,7 +115,7 @@ fi
 
 # session 存在校验（exact/passthrough path；fuzzy 已上面处理）
 if ! tmux has-session -t "$SESSION" 2>/dev/null; then
-  echo "❌ session 不存在: $SESSION（tmux ls 看下；名字打错？）" >&2
+  echo "❌ session 不存在: ${SESSION}（tmux ls 看下；名字打错？）" >&2
   exit 2
 fi
 
@@ -148,7 +148,7 @@ fi
 
 # Stage 1: kill-session
 if ! tmux kill-session -t "$SESSION" 2>/dev/null; then
-  echo "❌ tmux kill-session 失败: $SESSION（race?）" >&2
+  echo "❌ tmux kill-session 失败: ${SESSION}（race?）" >&2
   echo "$(date '+%F %T') kill-worker $SESSION FAIL kill-session" >> /tmp/kill-worker.log 2>/dev/null || true
   exit 3
 fi
@@ -158,10 +158,10 @@ echo "✅ kill-session $SESSION"
 # sentinel unregister 已删（tmux 名作真相后 kill-session 已让 discover_workers 找不到此 session）
 FAIL_COUNT=0
 
-if board_move_to_history "$SESSION" "$SUMMARY" 2>/dev/null; then
-  echo "✅ board_move_to_history $SESSION"
+if board move-history "$SESSION" "$SUMMARY" 2>/dev/null; then
+  echo "✅ board move-history $SESSION"
 else
-  echo "⚠️ board_move_to_history 失败（race 或活跃段无此行；自查 session_board.md）" >&2
+  echo "⚠️ board move-history 失败（race 或活跃段无此行；自查 session_board.md）" >&2
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
@@ -173,7 +173,7 @@ if (( PB_KILL == 1 )); then
   PB_LOG="${ORCH_VAR}/pb-lifecycle.log"
   [[ -f "$PB_LOG" ]] || echo "# 项目管家(PB)生命周期流水（🐣 派出 / 🪦 回收）。tspawn/kill-worker 静默 append，不打断 cc。管家 /peek / 按需读。" > "$PB_LOG"
   printf '%s | 🪦 回收 | %s ← %s\n' "$(date '+%Y-%m-%d %H:%M')" "$PB_CALLER" "$SESSION" >> "$PB_LOG"
-  echo "🪦 PB 生命周期记 log（回收 $SESSION → $PB_LOG）"
+  echo "🪦 PB 生命周期记 log（回收 $SESSION → ${PB_LOG}）"
 fi
 
 # audit log

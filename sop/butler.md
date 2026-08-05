@@ -157,7 +157,7 @@ worker `/done` 走完 Step 7（完工分支 `--notify`）时 push 上来的完�
 - 「这个 worker 长 idle 不想推了 / 想挂起 / kill 算了」 / 用户主动说"等触发条件" / "想做但没动力" → 走**两步法**：
   1. 管家立即 `tmux kill-session -t <worker>`（jsonl 留着，未来 `revive` 救活）
   2. 派 chore-runner append `docs/ai-workflow/resume_here.md` 一条新条目，**必填「触发条件」段**（满足任一即可续，让未来知道为啥挂起 + 什么时候该重启）
-  3. 管家自己跑 `board_move_to_history <worker> "<summary line>"` 把该 worker 的 board 行从「活跃对话」搬到「历史活跃」（bash function 直调，5-28 起替代旧 chore-runner 链路）
+  3. 管家自己跑 `board move-history <worker> "<summary line>"` 把该 worker 的 board 行从「活跃对话」搬到「历史活跃」（bash function 直调，5-28 起替代旧 chore-runner 链路）
 
 ---
 

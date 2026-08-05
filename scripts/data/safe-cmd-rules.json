@@ -58,7 +58,7 @@
     },
     {
       "name": "chore-monitor-helper",
-      "regex": "^(chore-monitor-(log|step0|step3|step45|step5|mcp-detect|classify-cmd|watchlist-sweep|notify-butler|board-upsert|drift-check|pre-batch-verify|auto-approve)|board-upsert|classify-cmd|mcp-detect|jsonl-tail-probe)([[:space:]]|$)",
+      "regex": "^(chore-monitor-(log|step0|step3|step45|step5|mcp-detect|classify-cmd|watchlist-sweep|notify-butler|board upsert|drift-check|pre-batch-verify|auto-approve)|board upsert|classify-cmd|mcp-detect|jsonl-tail-probe)([[:space:]]|$)",
       "reason": "chore-monitor 自身打包脚本（trusted ASCII path；含 2026-07 改名后短名）"
     },
     {

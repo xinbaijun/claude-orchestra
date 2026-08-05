@@ -167,7 +167,7 @@ Step 7 完工分支之后，尾步 = **回报派单人**（路由键 = 谁派的
 
 - **管家派的 / 独立任务** → Step 7 命令带 `--notify --talk-butler` 即完成回报（notifications 留 audit + talk 直达管家）；没走 worker-finalize-board 的手动 `talk ${BUTLER_SESSION}` 一条。汇报必含 4 要素：**session 名 / 主 commit / 一句话成果 / jsonl 前缀**（供 revive）
 - **PB 派的子 worker**（不走 /done，此处仅对齐口径）→ report 各自 PB，同含 4 要素；PB 核变更留痕后 `kill-worker` 收回（见 `/项目收工`）
-- 回报完即**待命等收回**，不要 `tmux kill-session` 自己；派单人漏收由 daemon board-sweep「⚪ + 长 idle」兜底补收
+- 回报完即**待命等收回**，不要 `tmux kill-session` 自己；派单人漏收由 daemon board sweep「⚪ + 长 idle」兜底补收
 - **适用**：完工 ⚪ 分支。Step 7 没干完分支（🟡/⚫/🔴，resume_here 已记）本来就不收回——会话继续活着等用户
 - **不适用**：`${BUTLER_SESSION}` / `${SERVICE_SESSION}` 等服务 session（不走 /done）；非 tmux 会话（用户桌面直开的对话）走完 Step 7 即止，口头告知「已收尾，可关窗」
 

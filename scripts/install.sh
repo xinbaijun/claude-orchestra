@@ -64,7 +64,7 @@ inline_launcher() {
   {
     echo "#!/bin/bash"
     echo "# Auto-generated bundle by $ORCH_ROOT/scripts/install.sh (inline_launcher) — DO NOT EDIT."
-    echo "# 源文件：$target（+ 1 层 source 公共库 inline）"
+    echo "# 源文件：${target}（+ 1 层 source 公共库 inline）"
     echo "# 自包含：sshfs 挂载死时仍可跑（救活类工具脱仓根挂载依赖）"
     echo "# 改源代码后必须重跑 \`bash scripts/install.sh\` 才生效"
     echo "# inline 形态 \$0 不在仓内，固定仓根供 inline 的 orchestra-env.sh 使用："
@@ -106,13 +106,10 @@ install_launcher work_log      "$ORCH_ROOT/scripts/work_log"
 
 # ---- 管家 bash function 套件 ----
 install_launcher butler_commit            "$ORCH_ROOT/scripts/butler_commit"
-install_launcher board_register           "$ORCH_ROOT/scripts/board_register"
-install_launcher board_refresh_timestamp  "$ORCH_ROOT/scripts/board_refresh_timestamp"
-install_launcher board_move_to_history    "$ORCH_ROOT/scripts/board_move_to_history"
-install_launcher board_set_summary        "$ORCH_ROOT/scripts/board_set_summary"
+install_launcher board                    "$ORCH_ROOT/scripts/board"
 # 注：orchestra-env.sh 是 runtime 统一参数点共享库（各脚本自己 source），不装 launcher。
-# 注：board-name.sh / board-route.sh / resolve-target.sh 是 source 用的共享 lib，
-# 不装 launcher（被 butler-helpers.sh / talk / tpush 按 $ORCH_ROOT/scripts/ source）。
+# 注：scripts/lib/board/*（函数层与实现体）与 resolve-target.sh 是 source/exec 用的内部件，
+# 一律不装 launcher —— board 家族在 PATH 上只有 `board` 一个名字。
 
 # ---- append-only 状态文件写入工具 ----
 # stamp-append：带真时间戳往决策/事件流文件（butler_decisions / <project>-decisions）顶插一条
@@ -153,16 +150,16 @@ install_launcher dispatch-prep-scout    "$ORCH_ROOT/scripts/dispatch-prep-scout"
 install_launcher gen-pb-handoff         "$ORCH_ROOT/scripts/gen-pb-handoff"
 
 # ---- chore-monitor 高频算子（2026-07 改短名，命令行 / SOP 引用一律新名）----
-# 旧名 → 新名：chore-monitor-board-sweep→board-sweep、chore-monitor-board-drift-auto-fix→
-# board-drift-fix、chore-monitor-board-upsert→board-upsert、chore-monitor-classify-cmd→
+# 旧名 → 新名：chore-monitor-board-sweep / -board-drift-auto-fix / -board-upsert 三个
+# 已随 board 家族收编进 `board sweep|drift-fix|upsert` 子命令；chore-monitor-classify-cmd→
 # classify-cmd、chore-monitor-mcp-detect→mcp-detect、chore-monitor-step3-jsonl-tail→
 # jsonl-tail-probe。旧名 shim（若仓内保留）不装 launcher —— PATH 只留新名单一入口，
 # 仓内互调走脚本相对路径不经 PATH。
-for short in board-sweep board-drift-fix board-upsert classify-cmd mcp-detect jsonl-tail-probe; do
+for short in classify-cmd mcp-detect jsonl-tail-probe; do
   if [ -f "$ORCH_ROOT/scripts/$short" ]; then
     install_launcher "$short" "$ORCH_ROOT/scripts/$short"
   else
-    echo "⚠️  跳过 $short（脚本尚未就位：$ORCH_ROOT/scripts/$short）"
+    echo "⚠️  跳过 ${short}（脚本尚未就位：$ORCH_ROOT/scripts/${short}）"
   fi
 done
 
@@ -264,7 +261,7 @@ fi
 echo ""
 echo "✅ 全部就绪。验证："
 echo "   which tspawn tpush revive jsonl-status myjsonl work_log"
-echo "   which butler_commit board_register board_refresh_timestamp board_move_to_history"
+echo "   which butler_commit board"
 echo "   which sshfs-check"
 echo "   jsonl-status                # 全部 session（除管家 ${ORCH_BUTLER_SESSION}）"
 echo "   myjsonl                     # 自查 cc jsonl UUID"

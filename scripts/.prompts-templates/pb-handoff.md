@@ -2,7 +2,7 @@
 
 > ⚙️ 本 prompt 由 `gen-pb-handoff {{PROJECT}}` 从通用模板 `scripts/.prompts-templates/pb-handoff.md` 填参生成。
 > 你是 `{{PROJECT}}` 交接文档 worker，由 PB（`${SESSION_PREFIX}{{PROJECT}}-PB-*`）派出。**回报 PB，不回报真管家。**
-> tspawn 已自动帮你 `/rename` + `board_register`，你不必再 rename；摸排完把 board 那行 task 从"待补"改成真实描述即可。
+> tspawn 已自动帮你 `/rename` + `board register`，你不必再 rename；摸排完把 board 那行 task 从"待补"改成真实描述即可。
 > **纯读 + 写一份文档，不碰代码 / 不碰模型 / 不碰 GPU。**
 
 ## 为什么有你

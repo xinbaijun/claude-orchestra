@@ -5,10 +5,10 @@
 # 就绪（poll capture-pane 看到 ❯ prompt 出现），不死等。
 #
 # 用法：
-#   tspawn <session> <prompt-file>                       默认自动加 $ORCH_SESSION_PREFIX 前缀 + 自动 board_register（task="待补 worker 摸排"）
-#   tspawn --task "<desc>" <session> <prompt-file>       带 task 描述 board_register（推荐，避免 worker 自己摸 task）
+#   tspawn <session> <prompt-file>                       默认自动加 $ORCH_SESSION_PREFIX 前缀 + 自动 board register（task="待补 worker 摸排"）
+#   tspawn --task "<desc>" <session> <prompt-file>       带 task 描述 board register（推荐，避免 worker 自己摸 task）
 #   tspawn --no-prefix <session> <prompt-file>           opt-out $ORCH_SESSION_PREFIX 前缀
-#   tspawn --no-board <session> <prompt-file>            opt-out 自动 board_register（极少用）
+#   tspawn --no-board <session> <prompt-file>            opt-out 自动 board register（极少用）
 #   tspawn --supervisor <chore-monitor|blanket-yes|self-autobatch|manager> <session> <prompt-file>
 #                                                        sentinel 路由 target（默认 chore-monitor）
 #   tspawn --trust <L0|L1|L2> <session> <prompt-file>    显式 trust 等级（默认 auto：blanket-yes→L0 其它→L2）
@@ -29,7 +29,7 @@
 # 自动加前缀：环境里可能有别人的 tmux session，新 worker 默认 prepend `$ORCH_SESSION_PREFIX`
 # 方便 peek 等工具按前缀过滤；传入名已经 `$ORCH_SESSION_PREFIX` 开头时不双 prefix。
 #
-# 自动 board_register（responsibility transfer）：worker 不必再做 Step 0.5（少一个
+# 自动 board register（responsibility transfer）：worker 不必再做 Step 0.5（少一个
 # worker 必做的认知负担）。worker 仅在看到 board 已有自己那行 task 描述是"待补"时补详细描述。
 #
 # 自动 sentinel register（responsibility transfer）：治 dispatch SOP 经常漏的注册步。
@@ -135,7 +135,7 @@ fi
 
 # 校验 session 不重名
 if tmux has-session -t "$SESSION" 2>/dev/null; then
-  echo "❌ session 已存在: $SESSION（先 tmux kill-session -t $SESSION 或换个名）" >&2
+  echo "❌ session 已存在: ${SESSION}（先 tmux kill-session -t $SESSION 或换个名）" >&2
   exit 2
 fi
 
@@ -173,7 +173,7 @@ else
     :
   elif [[ "$caller_session" == "${ORCH_SERVICE_SESSION}" ]]; then
     # service 容器内非 butler window = chore-runner / chore-monitor → 拒
-    echo "❌ 派单来源检验未过：调用者 $CALLER_ID（service worker）不能 tspawn。" >&2
+    echo "❌ 派单来源检验未过：调用者 ${CALLER_ID}（service worker）不能 tspawn。" >&2
     echo "   红线：派单是真管家专属。chore-runner 只起草 prompt，由真管家 tspawn。" >&2
     exit 5
   elif [[ "$caller_session" =~ ^(${ORCH_SESSION_PREFIX}.+)-PB-L[012]-F[0-4]$ ]]; then
@@ -181,7 +181,7 @@ else
     PB_NS="${BASH_REMATCH[1]}"
     if [[ "$SESSION" == "$PB_NS-"* ]]; then
       PB_SPAWN=1
-      echo "ℹ️ 派单来源：项目管家 $caller_session（命名空间 $PB_NS-*）→ 放行目标 $SESSION"
+      echo "ℹ️ 派单来源：项目管家 ${caller_session}（命名空间 $PB_NS-*）→ 放行目标 $SESSION"
     else
       echo "❌ 派单来源检验未过：项目管家 $caller_session 只能在命名空间 $PB_NS-* 内派单。" >&2
       echo "   目标 $SESSION 越界。如需跨命名空间派单，请 talk 真管家。" >&2
@@ -197,7 +197,7 @@ else
       PB_NS="${LEGACY_PB[$legacy_base]}"
       if [[ "$SESSION" == "$PB_NS-"* ]]; then
         PB_SPAWN=1
-        echo "ℹ️ 派单来源：实验性项目管家 $caller_session（allowlist 命名空间 $PB_NS-*）→ 放行 $SESSION"
+        echo "ℹ️ 派单来源：实验性项目管家 ${caller_session}（allowlist 命名空间 $PB_NS-*）→ 放行 $SESSION"
       else
         echo "❌ 派单来源检验未过：实验性项目管家 $caller_session 只能在命名空间 $PB_NS-* 内派单。" >&2
         echo "   目标 $SESSION 越界。如需跨命名空间派单，请 talk 真管家。" >&2
@@ -205,7 +205,7 @@ else
       fi
     else
       # 普通业务 worker → 拒（红线脚本层强制）
-      echo "❌ 派单来源检验未过：调用者 $CALLER_ID（普通 worker）不能 tspawn。" >&2
+      echo "❌ 派单来源检验未过：调用者 ${CALLER_ID}（普通 worker）不能 tspawn。" >&2
       echo "   红线：派单是真管家 / 项目管家专属。如需派单，talk 真管家。" >&2
       exit 5
     fi
@@ -217,7 +217,7 @@ if (( DRY_RUN == 1 )); then
   echo "🧪 --dry-run：来源检验通过，将执行以下计划（不真起 cc）："
   echo "   - 起 detached session: $SESSION (cwd ${ORCH_WORKSPACE}) + ${ORCH_CLI_CMD}"
   echo "   - 注入 prompt: $PROMPT ($(wc -l < "$PROMPT") 行)"
-  (( NO_BOARD == 0 ))    && echo "   - board_register \"$SESSION\" \"${TASK:-待补 worker 摸排}\""
+  (( NO_BOARD == 0 ))    && echo "   - board register \"$SESSION\" \"${TASK:-待补 worker 摸排}\""
   (( NO_SENTINEL == 0 )) && echo "   - sentinel watch（tmux 名含 trust+tier 后缀，daemon 自动拾取）"
   (( PB_SPAWN == 1 ))    && echo "   - 🐣 append var/pb-lifecycle.log（项目管家生命周期开始点，静默不 talk）"
   exit 0
@@ -244,7 +244,7 @@ done
 if [[ $ready -eq 0 ]]; then
   echo "❌ cc 启动超时（60s 未见 ❯ prompt），session 留着方便手动救场: tmux attach -t $SESSION" >&2
   echo "   提示：cc 可能只是启动慢（升级横幅/首屏渲染拖延），先 look $SESSION 确认——" >&2
-  echo "   若已停在 ❯ 输入框，手动补完即可：tpush $SESSION <prompt-file> + board_register" >&2
+  echo "   若已停在 ❯ 输入框，手动补完即可：tpush $SESSION <prompt-file> + board register" >&2
   exit 3
 fi
 
@@ -264,22 +264,22 @@ echo "✅ spawned $SESSION + 注入 $(wc -l < "$PROMPT") 行 prompt"
 echo "   实际 session 名：$SESSION"
 echo "   attach: tmux attach -t $SESSION  (或新终端窗口跑这条)"
 
-# 5. 自动 board_register（responsibility transfer）
+# 5. 自动 board register（responsibility transfer）
 #    转移 worker Step 0.5 自注册职责到本层 —— worker 不必再做认知负担。
 #    Task 描述：用 --task arg；没传就用占位"待补 worker 摸排"，worker 看到
 #    "待补"应在 Phase 1 摸排时补上详细描述。
 #    jsonl 此刻还没生成（cc 刚启动），用 "待补" placeholder；worker 后续会刷新。
 if (( NO_BOARD == 0 )); then
   task_desc="${TASK:-待补 worker 摸排}"
-  if command -v board_register >/dev/null 2>&1; then
-    # board_register 函数（/usr/local/bin/board_register launcher 已就绪）
-    if board_register "$SESSION" "$task_desc" "待补" 2>&1 | sed 's/^/   /'; then
-      echo "✅ board_register 落地（Edit-only，等下次业务 commit piggyback）"
+  if command -v board >/dev/null 2>&1; then
+    # board register 函数（/usr/local/bin/board register launcher 已就绪）
+    if board register "$SESSION" "$task_desc" "待补" 2>&1 | sed 's/^/   /'; then
+      echo "✅ board register 落地（Edit-only，等下次业务 commit piggyback）"
     else
-      echo "⚠️  board_register 失败（不致命，worker 可在 Step 0.5 兜底重试）"
+      echo "⚠️  board register 失败（不致命，worker 可在 Step 0.5 兜底重试）"
     fi
   else
-    echo "⚠️  board_register 命令不可用 → 跳过自动注册，worker 需走 Step 0.5 兜底"
+    echo "⚠️  board register 命令不可用 → 跳过自动注册，worker 需走 Step 0.5 兜底"
   fi
 fi
 
@@ -292,11 +292,11 @@ fi
 
 # 7. 项目管家生命周期开始点：调用者是项目管家时，spawn 成功后
 #    静默 append pb-lifecycle.log（不 talk 真管家：高峰多 PB 并发刷屏占管家上下文，
-#    且跟 board 重复——board_register 已有实时态）。board 给实时态、log 给历史，
+#    且跟 board 重复——board register 已有实时态）。board 给实时态、log 给历史，
 #    管家要看走 /peek。对称 kill-worker 🪦 回收段。best-effort 不阻断。
 if (( PB_SPAWN == 1 )); then
   PB_LOG="${ORCH_VAR}/pb-lifecycle.log"
   [[ -f "$PB_LOG" ]] || echo "# 项目管家(PB)生命周期流水（🐣 派出 / 🪦 回收）。tspawn/kill-worker 静默 append，不打断 cc。管家 /peek / 按需读。" > "$PB_LOG"
   printf '%s | 🐣 派出 | %s → %s (命名空间 %s-*)\n' "$(date '+%Y-%m-%d %H:%M')" "${CALLER_ID%%:*}" "$SESSION" "$PB_NS" >> "$PB_LOG"
-  echo "🐣 PB 生命周期记 log（派出 $SESSION → $PB_LOG）"
+  echo "🐣 PB 生命周期记 log（派出 $SESSION → ${PB_LOG}）"
 fi

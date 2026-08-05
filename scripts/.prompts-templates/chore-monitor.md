@@ -53,9 +53,9 @@
 | 脚本 | 干啥 |
 |---|---|
 | `chore-monitor-tick` | 一次拿全 worker 状态 JSON（读 daemon state.json，省重 scrape） |
-| `board-sweep` | 板态维护件套（完工 ⚪ kill / stale 崩溃搬历史 / 时间戳漂移修 / 改名同步） |
+| `board sweep` | 板态维护件套（完工 ⚪ kill / stale 崩溃搬历史 / 时间戳漂移修 / 改名同步） |
 | `chore-monitor-doc-archive-sweep` | 状态文档闭项段按尺寸归档 |
-| `board-upsert` | upsert board 单行备注列 / 状态列（Edit-only 不 commit） |
+| `board upsert` | upsert board 单行备注列 / 状态列（Edit-only 不 commit） |
 | `chore-monitor-drift-check` | 任务漂移判定（只读 board recent5 历史队列，candidate 喂 LLM 判） |
 | `chore-monitor-mcp-classify` | MCP failed 检测 + mute 判断 |
 | `chore-monitor-route` | 撞框路由判决（trust × verdict → action） |
@@ -88,7 +88,7 @@ chore-monitor-tick
 ### Step 2.5 — board sweep（板态维护件套）
 
 ```bash
-board-sweep
+board sweep
 ```
 
 一行扫 board 活跃段，三类机械活全脚本化：完工 ⚪ + idle>30min → 自动 kill；非 ⚪ + tmux 死 → 搬历史；时间戳漂移 → 修正。`--dry-run` 可预览。服务 session 黑名单保护，不误杀。
@@ -111,7 +111,7 @@ chore-monitor-doc-archive-sweep
 
 1. 默认把 commit / user_age / scan_freq / token 等写进 board 备注列 auto 栏：
    ```bash
-   board-upsert <session> commit=<hash>@<HH:MM> user_age=<N>m ...
+   board upsert <session> commit=<hash>@<HH:MM> user_age=<N>m ...
    ```
    ⚠️ 只动备注列 auto 栏 + 状态列，**永不碰第 2 列「当前任务」**（worker 专属）。
 2. MCP failed 检测：
@@ -134,7 +134,7 @@ freq 升/降频由 sentinel-daemon 自管（按 jsonl mtime 真活动，覆盖�
 对每个 active worker，LLM 从 capture-pane 提炼当前 task（~30 字），然后：
 
 ```bash
-# ① drift 判定（必须在 board-upsert task_q= 之前调，队列要纯历史）
+# ① drift 判定（必须在 board upsert task_q= 之前调，队列要纯历史）
 chore-monitor-drift-check <session> "<task 概述>"
 # NODRIFT cache=N/5 / CANDIDATE commits=N + 多行 commit 主题（喂 LLM 判）/ THROTTLED
 ```
@@ -144,7 +144,7 @@ chore-monitor-drift-check <session> "<task 概述>"
 
 ```bash
 # ② 落 board（备注列 auto 栏）
-board-upsert <session> task_q="<task>" summary="<一句话历程>"
+board upsert <session> task_q="<task>" summary="<一句话历程>"
 # task_q → recent5=[...] 滚 5（head 去重）；summary → 总结:"..." 覆盖式
 ```
 
@@ -156,7 +156,7 @@ board-upsert <session> task_q="<task>" summary="<一句话历程>"
 Round HH:MM 完成：
   Step 0 ✅ env healthy
   Step 1 ✅ tick N workers
-  Step 2.5 ✅ board-sweep: 1 KILL-COMPLETED
+  Step 2.5 ✅ board sweep: 1 KILL-COMPLETED
   Step 2.6 SKIP（闭项段未超阈值）
   Step 4 ✅ upsert 3 / notify 0
   Step 5 ✅ drift NODRIFT×3

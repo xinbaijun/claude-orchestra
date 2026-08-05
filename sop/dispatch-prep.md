@@ -52,7 +52,7 @@ dispatch-prep-scout --session <session-name> --user-raw <brief-file> "<任务一
 - 4 类 flag 检测（跨 repo / 设计稿 / API / 真机）
 - 当前活跃对话列表（race / 冲突检测）
 - **直接写盘** `.prompts/<session-name>.md` 4 段刚性骨架：
-  - Step 0 / 0.5 前置段（rename / board_register）
+  - Step 0 / 0.5 前置段（rename / board register）
   - 段 1 用户原话占位（`--user-raw` 注入完整原文，无需手动复制）
   - 段 2 命中文件作为 HTML 注释引子
   - 段 3 / 4 TODO 占位

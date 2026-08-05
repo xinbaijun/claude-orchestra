@@ -23,7 +23,7 @@
 #   5. until-loop 等 cc UI ready
 #   6. sentinel 接管：缺 `-L<n>-F<n>` 后缀 → 默认 auto-rename 加 `-L2-F1`（--no-rename opt-out）
 #   7. board 状态检测 / 自动搬板 / 提示管家
-#       --as 模式：board 上找不到新名字 → 自动 board_register（task = "revive 自 <uuid 前 8 位>"）
+#       --as 模式：board 上找不到新名字 → 自动 board register（task = "revive 自 <uuid 前 8 位>"）
 #
 # Exit codes:
 #   0  成功
@@ -104,7 +104,7 @@ if [[ "$NEW_NAME_MODE" == "1" ]]; then
       exit 3
     fi
   else
-    echo "❌ --as 模式: <uuid-or-prefix> 必须是 8 位前缀或 36 位完整 UUID（收到 $RESUME_HINT）" >&2
+    echo "❌ --as 模式: <uuid-or-prefix> 必须是 8 位前缀或 36 位完整 UUID（收到 ${RESUME_HINT}）" >&2
     exit 1
   fi
 else
@@ -193,7 +193,7 @@ EOF
 fi
 
 cat <<EOF
-✅ revived $SESSION（${ORCH_CLI_CMD} 已起，hot context 应该接上了）
+✅ revived ${SESSION}（${ORCH_CLI_CMD} 已起，hot context 应该接上了）
    attach 验证：tmux attach -t $SESSION
    看到老对话上下文 → 成功；看到欢迎首屏 → resume 失败 fresh ${ORCH_CLI_CMD} 起了
 EOF
@@ -228,7 +228,7 @@ fi
 # 优先级：
 #   (a) 活跃段已有 worker 行 → OK 不动（worker 自注册了 / 历史 revive 残留）
 #   (b) 活跃段没有 + 历史段有 ⚪ <session> → 自动搬板（治板漂延迟）
-#   (c) 都没有 → 提示管家可手动调 board_register（不自己 register，task 描述用户决定）
+#   (c) 都没有 → 提示管家可手动调 board register（不自己 register，task 描述用户决定）
 echo ""
 echo "🔄 检测 board 状态..."
 
@@ -275,17 +275,17 @@ else
   if [[ "$NEW_NAME_MODE" == "1" ]]; then
     # --as 模式：板上肯定没新名字（新起的）→ 自动 register 一个占位
     # task 描述用默认 "revive 自 <uuid 前 8 位>"，管家事后可 Edit 改成真任务
-    echo "  --as 模式：board 上没 $SESSION（新名字），自动 board_register 占位"
-    if command -v board_register >/dev/null 2>&1; then
-      board_register "$SESSION" "revive 自 $JSONL_SHORT（管家事后改任务描述）" "$JSONL_SHORT" 2>&1 | tail -3
+    echo "  --as 模式：board 上没 ${SESSION}（新名字），自动 board register 占位"
+    if command -v board >/dev/null 2>&1; then
+      board register "$SESSION" "revive 自 ${JSONL_SHORT}（管家事后改任务描述）" "$JSONL_SHORT" 2>&1 | tail -3
     else
-      echo "  ⚠️ board_register 不在 PATH，请手动调：board_register $SESSION \"<task>\" $JSONL_SHORT" >&2
+      echo "  ⚠️ board register 不在 PATH，请手动调：board register $SESSION \"<task>\" $JSONL_SHORT" >&2
     fi
   else
     cat <<EOF
-  ⚠️  board 上找不到 $SESSION（既不在活跃段也不在历史段）
+  ⚠️  board 上找不到 ${SESSION}（既不在活跃段也不在历史段）
      不自动 register（task 描述需要用户决定），可手动调：
-     board_register $SESSION "<task description>" $JSONL_SHORT
+     board register $SESSION "<task description>" $JSONL_SHORT
 EOF
   fi
 fi

@@ -32,7 +32,7 @@ Agent 子代理对管家**完全透明**：不占 tmux、不进 board、不收�
 | 维度 | hub-worker（Agent 子代理） | 项目管家派的子对话（真 tmux worker） |
 |---|---|---|
 | 占 tmux | ❌ | ✅ |
-| 进 board | ❌ | ✅（走同样 board_register） |
+| 进 board | ❌ | ✅（走同样 board register） |
 | 走 /done | ❌ | ✅ |
 | 可 revive | ❌（随主对话结束） | ✅（jsonl 留着） |
 | 通知管家 | 不需要（透明） | **需要**（生命周期两端） |
@@ -75,7 +75,7 @@ ${SESSION_PREFIX}<projectx>-PB-L<n>-F<n>
 加在 `scripts/tspawn` 计算完最终 `SESSION` 名之后、真正 spawn 之前。
 
 ```
-caller = tmux display-message -p '#{session_name}'   # 跟 board-sweep 同招
+caller = tmux display-message -p '#{session_name}'   # 跟 board sweep 同招
 ```
 
 **4 路判定表**：
@@ -119,7 +119,7 @@ caller = tmux display-message -p '#{session_name}'   # 跟 board-sweep 同招
 | 部件 | 复用 / 改动 |
 |---|---|
 | `-L<n>-F<n>` 后缀解析 | **复用零改**（`-PB-` 在名字段，不碰尾部） |
-| `board_register` | **复用零改**（项目管家派子对话照样自动注册） |
+| `board register` | **复用零改**（项目管家派子对话照样自动注册） |
 | sentinel daemon discover | **复用零改**（按 tmux 名后缀拾取，不在乎 `-PB-`） |
 | `${SESSION_PREFIX}` 前缀自动加 | **复用零改** |
 | `talk` 通知 | **复用零改**（焊进 tspawn/kill-worker 调它） |

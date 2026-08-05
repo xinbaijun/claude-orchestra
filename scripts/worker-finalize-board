@@ -28,7 +28,7 @@
 #     worker-finalize-board $sess --task "任务描述" --status 🟡
 #
 # 行为：
-#   - 活跃段无本 session → 自动 board_register（要求 --task 给）
+#   - 活跃段无本 session → 自动 board register（要求 --task 给）
 #   - 活跃段有 → upsert 4 列（time 总刷成 now / status & task & remark 按 flag 改）
 #   - --status ⚪ + --commit + --summary → remark = `<hash>`; <summary>（覆盖）
 #   - --notify → notifications.md 顶部 prepend；要求 --commit + --summary
@@ -119,7 +119,7 @@ case "$STATUS" in
   🔴) status_text="🔴 待收工" ;;
   ⚫) status_text="⚫ blocked" ;;
   ⚪) status_text="⚪ 已完工" ;;
-  *) echo "❌ 未知 status: $STATUS（仅支持 🟢/🟡/🔴/⚫/⚪）" >&2; exit 1 ;;
+  *) echo "❌ 未知 status: ${STATUS}（仅支持 🟢/🟡/🔴/⚫/⚪）" >&2; exit 1 ;;
 esac
 
 NOW=$(date '+%Y-%m-%d %H:%M')
@@ -139,8 +139,8 @@ if (( NO_BOARD == 0 )); then
     if (( DRY_RUN == 1 )); then
       echo "DRY board: register $SESSION task='$TASK' status='${status_text:-🟢 active}' jsonl='${JSONL:-待补}'"
     else
-      # 用 board_register 函数注册（含 race 防护 + Edit-only）
-      out=$(board_register "$SESSION" "$TASK" "${JSONL:-待补}" 2>&1)
+      # 用 board register 函数注册（含 race 防护 + Edit-only）
+      out=$(board register "$SESSION" "$TASK" "${JSONL:-待补}" 2>&1)
       echo "$out"
       # 注册完默认状态 🟢 active；如果 --status 是别的 → 再 upsert 一次刷状态
       if [[ -n "$status_text" && "$status_text" != "🟢 active" ]]; then

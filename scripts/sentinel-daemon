@@ -31,7 +31,7 @@ touch "$LOG"
 if [[ -f "$PIDFILE" ]]; then
   old_pid=$(cat "$PIDFILE" 2>/dev/null || echo 0)
   if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
-    echo "❌ daemon 已在跑 pid=$old_pid（如要重启用 sentinel restart）" >&2
+    echo "❌ daemon 已在跑 pid=${old_pid}（如要重启用 sentinel restart）" >&2
     exit 1
   fi
 fi
@@ -756,7 +756,7 @@ handle_frame_chore_monitor() {
     log_line "⚠️ chore-monitor target 不存在（既不是独立 session 也不在 ${ORCH_SERVICE_SESSION} window），skip"
     return
   }
-  local msg="📛 $session 撞权限框：$cmd_summary 时间 $ts_short（已撞 ${new_count} 次）"
+  local msg="📛 $session 撞权限框：$cmd_summary 时间 ${ts_short}（已撞 ${new_count} 次）"
   local tmpf
   tmpf=$(mktemp $ORCH_VAR/sentinel/notify-XXXXXX.txt)
   printf '%s' "$msg" > "$tmpf"
@@ -829,7 +829,7 @@ handle_frame() {
       local cmd_text safe
       cmd_text=$(echo "$tail" | grep -E '^[[:space:]]*([A-Za-z0-9_/.-]+)' | tail -5)
       safe=0
-      if echo "$cmd_text" | grep -qE '(^|[[:space:]/])(peek|sentinel|revive|tspawn|tpush|restart-chore|jsonl-status|myjsonl|chore-monitor-step[0-9]+-[a-z-]+|chore-monitor-mcp-detect|mcp-detect|jsonl-tail-probe|butler_commit|board_register|board_move_to_history|board_refresh_timestamp|date|echo|ls|cat|head|tail|wc|grep|awk|jq|stat|touch|mkdir|rmdir|sshfs-check)([[:space:]]|$)'; then
+      if echo "$cmd_text" | grep -qE '(^|[[:space:]/])(peek|sentinel|revive|tspawn|tpush|restart-chore|jsonl-status|myjsonl|chore-monitor-step[0-9]+-[a-z-]+|chore-monitor-mcp-detect|mcp-detect|jsonl-tail-probe|butler_commit|board register|board move-history|board refresh|date|echo|ls|cat|head|tail|wc|grep|awk|jq|stat|touch|mkdir|rmdir|sshfs-check)([[:space:]]|$)'; then
         safe=1
       elif echo "$cmd_text" | grep -qE '^[[:space:]]*'"${ORCH_GIT_WRAPPER}"'[[:space:]]+(status|log|diff|show|branch|add-commit|ls-files|config|remote)'; then
         safe=1
@@ -854,7 +854,7 @@ handle_frame() {
         >> $ORCH_VAR/sentinel/self-rescue.log
       ;;
     *)
-      log_line "⚠️ 未知 trust=$trust for session=$session，skip"
+      log_line "⚠️ 未知 trust=$trust for session=${session}，skip"
       return
       ;;
   esac
@@ -963,7 +963,7 @@ handle_rate_limit() {
   if ! rate_limit_present "$tail"; then
     # 横幅消失 → reset 本 session episode（仅在确有 episode 进行中时 log 一次）
     if [[ -n "${RATE_LIMIT_FIRST_TS[$session]:-}" ]]; then
-      log_line "rate-limit cleared $session（横幅消失，退避态 reset）"
+      log_line "rate-limit cleared ${session}（横幅消失，退避态 reset）"
       unset 'RATE_LIMIT_FIRST_TS[$session]' 'RATE_LIMIT_LAST_TS[$session]' 'RATE_LIMIT_BACKOFF[$session]'
     fi
     return
@@ -986,7 +986,7 @@ handle_rate_limit() {
   # 实测：空 Enter 在 cc 是 no-op（空输入不提交）→ 续不上；必须真发一段文字当续写 prompt。
   # 门控保证输入框空 = 没用户半截输入，发文字不会拼接污染（butler 同理自动覆盖）。
   if ! printf '%s\n' "$tail" | tail -10 | grep -qE "$IDLE_CURSOR_REGEX"; then
-    log_line "skip rate-limit-resume $session（输入框非空闲/有半截输入/cc 忙，不发恢复 prompt）"
+    log_line "skip rate-limit-resume ${session}（输入框非空闲/有半截输入/cc 忙，不发恢复 prompt）"
     return
   fi
 
@@ -998,8 +998,8 @@ handle_rate_limit() {
   local next=$(( backoff * 2 ))
   (( next > RATE_LIMIT_MAX_SEC )) && next=$RATE_LIMIT_MAX_SEC
   RATE_LIMIT_BACKOFF["$session"]=$next
-  log_line "🔄 rate-limit-resume $session: 发「$RATE_LIMIT_RESUME_TEXT」续（退避 ${backoff}s → 下次 ${next}s）"
-  echo "[$(date '+%Y-%m-%d %H:%M:%S')] rate-limit-resume $session: 发「$RATE_LIMIT_RESUME_TEXT」（退避 ${backoff}s→${next}s）" \
+  log_line "🔄 rate-limit-resume $session: 发「${RATE_LIMIT_RESUME_TEXT}」续（退避 ${backoff}s → 下次 ${next}s）"
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] rate-limit-resume $session: 发「${RATE_LIMIT_RESUME_TEXT}」（退避 ${backoff}s→${next}s）" \
     >> $ORCH_VAR/sentinel/rate-limit-resume.log
 }
 

@@ -107,7 +107,7 @@
 
 源项目跑到一定规模后**取消了两个常驻 service worker**，改成：
 
-- **纯机械 board 维护**（完工 ⚪ 自动 kill / stale 搬历史 / 时间戳漂移修正 / 板漂自愈）由 daemon 周期脚本（`board-sweep` / `board-drift-fix`）接管，全程无 LLM
+- **纯机械 board 维护**（完工 ⚪ 自动 kill / stale 搬历史 / 时间戳漂移修正 / 板漂自愈）由 daemon 周期脚本（`board sweep` / `board drift-fix`）接管，全程无 LLM
 - **撞框处理** 由 sentinel daemon 直接做（safe 清单自批 / 不安全直接 PUSH-BUTLER，见 Pattern 6），不再经一个常驻 monitor cc 中转
 - **真要委托小活** 时，管家**写一份薄 brief 直接 `tspawn` 一个 fresh L0 一次性 worker**（小活自起草自执行），干完即 kill，不留常驻
 
@@ -230,13 +230,13 @@ daemon 自身 fail-fast：sshfs 健康连挂 5 次或 flock 连挂 10 次 → ex
 
 **派单 / 收尾辅助**：`dispatch-prep-scout`（派单摸排 + prompt 骨架） / `worker-closeout-scan`（收尾前置摸排） / `worker-finalize-board`（收尾 board upsert + notifications；`--talk-butler` 顺手给管家发一行汇报——收工尾步回报派单人的主渠道）
 
-**管家 bash function 套件**：`butler_commit` / `board_register` / `board_move_to_history` / `board_refresh_timestamp` / `board_set_summary`（worker 自填 board 总结字段）
+**管家 bash function 套件**：`butler_commit` / `board register` / `board move-history` / `board refresh` / `board set-summary`（worker 自填 board 总结字段）
 
-> `board_move_to_history` 支持 **H2 收工历史分层**：PB 项目子 worker 的完工历史按 `.orchestra/projects.conf`（默认空 = 全留根板）路由到 `<project>/docs/session_board.md`，活跃段始终在根板。
+> `board move-history` 支持 **H2 收工历史分层**：PB 项目子 worker 的完工历史按 `.orchestra/projects.conf`（默认空 = 全留根板）路由到 `<project>/docs/session_board.md`，活跃段始终在根板。
 
 **PB（项目管家）层**：`gen-pb-handoff <project>`（派 L0 worker 合成 8 段交接文档，给后继 PB 5 分钟接手）—— 配合 `/项目收工` 用
 
-**监督 / 自动批 / 服务 worker 重启**：`sentinel`（统一 daemon CLI） / `restart-chore` / `sshfs-check` / `chore-monitor-*` 自动化套件（board-sweep / drift-auto-fix / doc-archive-sweep / route / tick 等，daemon + chore-monitor 内部调）
+**监督 / 自动批 / 服务 worker 重启**：`sentinel`（统一 daemon CLI） / `restart-chore` / `sshfs-check` / `chore-monitor-*` 自动化套件（board sweep / drift-auto-fix / doc-archive-sweep / route / tick 等，daemon + chore-monitor 内部调）
 
 **REST API 测试**（opt-in）：`xhmapi` / `xhmapi-token-load`
 

@@ -200,7 +200,7 @@ fi
     echo "# （本次回答全部等于默认值 —— 单仓形态零配置，无需任何 override）"
   fi
 } > "$CONF"
-echo "  ✅ 已写 $CONF（$(grep -c '^ORCH_' "$CONF" || true) 个 override）"
+echo "  ✅ 已写 ${CONF}（$(grep -c '^ORCH_' "$CONF" || true) 个 override）"
 
 # 3. sed 实例化文档层（只动给人 / Claude 读的文本；scripts/ 已迁 runtime 取参，不再 sed）
 echo ""
@@ -256,7 +256,7 @@ NEED_FILL_PROJECT=0
 for pair in "CLAUDE.md.template:CLAUDE.md" "ORCHESTRA.md.template:ORCHESTRA.md" "PROJECT.md.template:PROJECT.md"; do
   src="${pair%%:*}"; dst="${pair##*:}"
   if [[ ! -f "$src" ]]; then
-    echo -e "  ${YELLOW}⚠️  缺 $src，跳过${R}"
+    echo -e "  ${YELLOW}⚠️  缺 ${src}，跳过${R}"
   elif [[ -f "$dst" ]]; then
     echo -e "  ${YELLOW}✓ $dst 已存在，跳过${R}（要重置删了再跑）"
   else
@@ -310,13 +310,7 @@ else
       "Bash(jsonl-status:*)",
       "Bash(work_log:*)",
       "Bash(butler_commit)",
-      "Bash(board_register:*)",
-      "Bash(board_refresh_timestamp:*)",
-      "Bash(board_move_to_history:*)",
-      "Bash(board_set_summary:*)",
-      "Bash(board-sweep:*)",
-      "Bash(board-drift-fix:*)",
-      "Bash(board-upsert:*)",
+      "Bash(board:*)",
       "Bash(classify-cmd:*)",
       "Bash(mcp-detect:*)",
       "Bash(jsonl-tail-probe:*)",
@@ -373,7 +367,7 @@ cat <<EOF
 
   4. 验证工具链：
        which tspawn tpush revive jsonl-status myjsonl
-       which butler_commit board_register board_refresh_timestamp board_move_to_history
+       which butler_commit board
        which sshfs-check
        jsonl-status          # 全部 session（除管家）
        myjsonl               # 当前 cc jsonl UUID

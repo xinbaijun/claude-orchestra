@@ -72,7 +72,7 @@ fi
 # tmux 重名 check（带前缀去查，跟 tspawn 实际行为一致）
 full_session="${ORCH_SESSION_PREFIX}${short_name}"
 if tmux has-session -t "$full_session" 2>/dev/null; then
-  echo "❌ tmux session 已存在：$full_session（换名或 tmux kill-session -t $full_session）" >&2
+  echo "❌ tmux session 已存在：${full_session}（换名或 tmux kill-session -t ${full_session}）" >&2
   exit 2
 fi
 
@@ -210,7 +210,7 @@ if (( NO_WRITE == 0 )); then
   cat > "$PROMPT_FILE" <<EOF
 **Step 0（必须先做）：** \`/rename ${full_session}\`
 
-**Step 0.5：** 检查 \`docs/ai-workflow/session_board.md\` 自己那一行（tspawn 已 board_register，常态已有占位"待补 worker 摸排"；Phase 1 摸排完用 \`Edit\` 把 task 字段改成真实描述）
+**Step 0.5：** 检查 \`docs/ai-workflow/session_board.md\` 自己那一行（tspawn 已 board register，常态已有占位"待补 worker 摸排"；Phase 1 摸排完用 \`Edit\` 把 task 字段改成真实描述）
 
 ---
 
