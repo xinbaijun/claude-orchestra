@@ -11,7 +11,14 @@
 #   4. 生成最小 .claude/settings.local.json
 #
 # 用法：
-#   bash init.sh
+#   bash init.sh          交互问一遍（每问都有默认值，一路回车即可）
+#   bash init.sh -y       零提问，全默认直接装（推荐）
+#
+# ⚠️ 别在这儿纠结参数。这些值全都能事后改：
+#   - 部署参数：编辑仓根 orchestra.local.conf，脚本运行时生效，不用重跑本脚本
+#   - 项目事实：编辑 PROJECT.md
+#   而且你多半是让 AI 在用这套东西——把项目情况告诉它，它自己会调。
+#   先 `-y` 装上跑起来，比在这儿逐项想清楚划算得多。
 #
 # 可重入：
 #   - 参数层：重跑会把已有 orchestra.local.conf 的值当默认答案重新问一遍，写前备份 .bak
@@ -24,8 +31,36 @@ set -euo pipefail
 # ANSI
 B='\033[1m' GREEN='\033[32m' YELLOW='\033[33m' BLUE='\033[34m' R='\033[0m'
 
+# -y / --yes / --defaults：零提问，全部取默认值
+ASSUME_YES=0
+for arg in "$@"; do
+  case "$arg" in
+    -y|--yes|--defaults) ASSUME_YES=1 ;;
+    -h|--help)
+      sed -n '/^# 用法：/,/^# 可重入：/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      exit 0 ;;
+    *) echo "未知参数: $arg（可用：-y / --help）" >&2; exit 1 ;;
+  esac
+done
+
 echo -e "${B}${BLUE}=== claude-orchestra — init ===${R}"
+if [[ "$ASSUME_YES" = "1" ]]; then
+  echo -e "${YELLOW}零提问模式：全部取默认值。${R}"
+  echo "参数事后随时改：部署参数改 orchestra.local.conf（运行时生效），项目事实改 PROJECT.md。"
+else
+  echo "每问都有默认值，直接回车即可；想跳过全部提问用 ${B}bash init.sh -y${R}。"
+  echo "这些值事后都能改，不用在这儿纠结——你的 AI 拿到项目情况后自己会调。"
+fi
 echo ""
+
+# sed 原地编辑的可移植写法：GNU sed 是 `-i`，BSD/macOS sed 要求 `-i ''`（空后缀）。
+# 写死任一种都会在另一个平台上炸——BSD 上 `sed -i -e ...` 会把 `-e` 当成备份后缀，
+# 然后报 `sed: -e: No such file or directory`，而且是在跑了一半之后才炸。
+if sed --version >/dev/null 2>&1; then
+  SED_INPLACE=(-i)          # GNU
+else
+  SED_INPLACE=(-i '')       # BSD / macOS
+fi
 
 # 自定位仓根 + 读入参数现值（orchestra-env.sh 会吃已有 orchestra.local.conf，
 # 所以重跑 init 时旧配置自动成为各问题的默认答案 —— 可重入的关键）
@@ -35,7 +70,11 @@ source "$INIT_DIR/scripts/orchestra-env.sh"
 
 # 1. 交互式收集配置
 ask() {
-  local var="$1" prompt="$2" default="$3"
+  local var="$1" prompt="$2" default="$3" val
+  if [[ "$ASSUME_YES" = "1" ]]; then
+    echo "$default"
+    return
+  fi
   read -p "$(echo -e "${B}$prompt${R} [${YELLOW}$default${R}]: ")" val
   echo "${val:-$default}"
 }
@@ -114,7 +153,11 @@ JSONL_DIR="$HOME/.claude/projects/${WORKSPACE//[^a-zA-Z0-9]/-}"
 # orchapi opt-in（仅做 REST API 项目时才用）
 echo ""
 if [[ -n "$ORCH_API_HOST" ]]; then _orchapi_default="y"; else _orchapi_default="n"; fi
-read -p "$(echo -e "${B}是否启用 orchapi REST API curl wrapper？${R} [${YELLOW}$_orchapi_default${R}]: ")" enable_orchapi
+if [[ "$ASSUME_YES" = "1" ]]; then
+  enable_orchapi="$_orchapi_default"
+else
+  read -p "$(echo -e "${B}是否启用 orchapi REST API curl wrapper？${R} [${YELLOW}$_orchapi_default${R}]: ")" enable_orchapi
+fi
 enable_orchapi="${enable_orchapi:-$_orchapi_default}"
 if [[ "$enable_orchapi" =~ ^[Yy]$ ]]; then
   INSTALL_ORCHAPI=1
@@ -150,7 +193,11 @@ cat <<EOF
   API_PREFIX       = $API_PREFIX
   TEST_ACCOUNT     = $TEST_ACCOUNT
 EOF
-read -p "继续？[Y/n]: " confirm
+if [[ "$ASSUME_YES" = "1" ]]; then
+  confirm=Y
+else
+  read -p "继续？[Y/n]: " confirm
+fi
 [[ "${confirm:-Y}" =~ ^[Yy]$ ]] || { echo "已取消"; exit 0; }
 
 # 2. 生成 orchestra.local.conf（scripts/ 的唯一参数来源；只写与默认值不同的行）
@@ -226,7 +273,7 @@ FILES=$(find . -type f \( \
 # 关键 placeholder 全文替换。${PROJECT_ROOT} 在文档语境统一替换为工作区根
 # （文档里描述的路径都是状态层 / worker 工作面；工具链自身路径文档会直接写仓相对路径）。
 for f in $FILES; do
-  sed -i \
+  sed "${SED_INPLACE[@]}" \
     -e "s|\${PROJECT_NAME}|$PROJECT_NAME|g" \
     -e "s|\${PROJECT_ROOT}|$WORKSPACE|g" \
     -e "s|\${BUTLER_SESSION}|$BUTLER_SESSION|g" \
@@ -401,8 +448,8 @@ cat <<EOF
   README.md 详细介绍工作流哲学 + 卖点 + 自由定制。
 EOF
 if [[ "$NEED_FILL_PROJECT" = "1" ]]; then
-cat <<EOF
-  ${YELLOW}📝 下一件事：填 PROJECT.md${R}（技术栈 / 目录 / 部署铁律 / 项目坑）——
-     没填的话，规则层不知道你这是啥项目。ORCHESTRA.md 不用动。
-EOF
+  # 用 echo -e 而非 heredoc —— heredoc 不解释 \033，颜色会以字面量印出来
+  echo -e "  ${YELLOW}📝 下一件事：填 PROJECT.md${R}（技术栈 / 目录 / 部署铁律 / 项目坑）——"
+  echo    "     没填的话，规则层不知道你这是啥项目。ORCHESTRA.md 不用动。"
+  echo    "     不想手填就把项目情况讲给你的 AI，让它替你写。"
 fi
