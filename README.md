@@ -2,7 +2,7 @@
 
 > 多 worker 并行的 Claude Code 工作流方法论 — 附一份参考实现。
 
-从一个 35 天 / 8000+ commit 的真实项目（小红猫 V3，Flutter）dogfood 迭代出来。**这个 repo 主要传递的是"使用方法"**（10 个核心 Pattern），代码是参考实现，可整套 clone 也可只拿走 1-2 个 pattern 在你自己的 repo 手动复刻。
+从一个真实项目 35 天 / 8000+ commit 的 dogfood 迭代里长出来。**这个 repo 主要传递的是"使用方法"**（10 个核心 Pattern），代码是参考实现，可整套 clone 也可只拿走 1-2 个 pattern 在你自己的 repo 手动复刻。
 
 ---
 
@@ -83,7 +83,7 @@
 
 **为什么有效**：Claude 注意力会漂，对话会被压缩，唯一可信的状态是文件。所以任务中止 / 切上下文 / 阻塞 / 完工，**必须物化到对应状态文件**才算"做了"。
 
-> 「只写不读」是 2026-07 源项目的新口径：changes 类历史档只在完工时 append，**开局不默认读**（省固定开局成本），需要近期改动上下文时再按需 grep。配套 `changes-append` 写入时自动检查行数、超阈自动切片归档，彻底去掉"定期人工归档"这个维护动作。
+> 「只写不读」是后来收紧的口径：changes 类历史档只在完工时 append，**开局不默认读**（省固定开局成本），需要近期改动上下文时再按需 grep。配套 `changes-append` 写入时自动检查行数、超阈自动切片归档，彻底去掉"定期人工归档"这个维护动作。
 
 **自己怎么借鉴**：
 - 在你 repo 新建 `docs/ai-workflow/` 目录 + 6 个空文件 + 各自 schema header
@@ -103,15 +103,15 @@
 
 借鉴最低门槛：不上 sentinel 也行，只起一个 chore-runner 长期挂着；在 `scripts/.prompts-templates/chore-runner.md` 写它的硬约束；管家想委托小活 → tpush 一个 prompt 文件给它。slash 见 `/dispatch-prep`（chore-runner 收 brief → 摸排 → 填 prompt）。
 
-**轨 B — daemon 接管 + 即用即抛 fresh L0（进阶推荐，源项目当前架构）**
+**轨 B — daemon 接管 + 即用即抛 fresh L0（进阶推荐）**
 
-源项目跑到一定规模后**取消了两个常驻 service worker**，改成：
+跑到一定规模后**取消了两个常驻 service worker**，改成：
 
 - **纯机械 board 维护**（完工 ⚪ 自动 kill / stale 搬历史 / 时间戳漂移修正 / 板漂自愈）由 daemon 周期脚本（`board sweep` / `board drift-fix`）接管，全程无 LLM
 - **撞框处理** 由 sentinel daemon 直接做（safe 清单自批 / 不安全直接 PUSH-BUTLER，见 Pattern 6），不再经一个常驻 monitor cc 中转
 - **真要委托小活** 时，管家**写一份薄 brief 直接 `tspawn` 一个 fresh L0 一次性 worker**（小活自起草自执行），干完即 kill，不留常驻
 
-进阶优势：少 2 个常驻 cc（省 token / 少 hot context 维护）；机械活脚本化后零 LLM 抖动。代价：要把 sentinel daemon 跑起来（Pattern 6）。**实证依据**：源项目两周观测发现常驻 monitor 的 LLM 判断 ~5 次且全是只读自批、零真高危升级 → 砍掉中转，safe 清单 + 管家兜底就够。
+进阶优势：少 2 个常驻 cc（省 token / 少 hot context 维护）；机械活脚本化后零 LLM 抖动。代价：要把 sentinel daemon 跑起来（Pattern 6）。**实证依据**：两周观测发现常驻 monitor 的 LLM 判断 ~5 次且全是只读自批、零真高危升级 → 砍掉中转，safe 清单 + 管家兜底就够。
 
 **怎么选**：worker 少（≤3）/ 刚起步 → 轨 A 够用且简单；多项目并行 / 想无人值守长跑 → 轨 B。两轨不互斥，可从 A 起步、长大了切 B。
 
@@ -203,7 +203,7 @@ docs/reference/*   工具全表与机制细节 —— 不默认读，需要时 g
 不同版本的制度。收敛成「一份 canonical + 薄指针」后，改规则只改一处，指针天然跟随；
 薄壳里写着「本文件只做路由，不承载规则；任何规则冲突以真身为准」，冲突时无需仲裁。
 
-其二是**开局固定成本**。规则正文是每个会话开局必吃的 token。源项目实测把规则从
+其二是**开局固定成本**。规则正文是每个会话开局必吃的 token。实测把规则从
 600+ 行瘦到 ~200 行后，开局负担降到约 1/3，而**规则遵守率反而上升**——
 规则越少越显眼。判据很简单：**改变每一轮行为的规则进正文；查一次用一次的表进参考层**。
 
@@ -230,7 +230,7 @@ AGENT 的四条红线：**不亲自实现**（唯一可写文件是自己的委�
 任务的完整意图。任务一旦复杂到「每个里程碑都要回头判断这算不算达标」，管家就被迫在
 任务内部反复做代理判断——而它手里并没有用户的完整口味。
 
-源项目早期版本是「AGENT → 管家 → worker」逐条转达，实测管家变成人肉转发器，
+早期版本是「AGENT → 管家 → worker」逐条转达，实测管家变成人肉转发器，
 既拖慢节奏又在转述中丢细节，而它并没有能力复审任务内部的排序。于是把任务内容的
 指挥权整条给 AGENT，管家只留四个真正需要全局视图的介入面：派单、回收、
 资源冲突裁决、reviewer 派单与验收路由。
@@ -325,7 +325,7 @@ AGENT 的四条红线：**不亲自实现**（唯一可写文件是自己的委�
 
 **监督 / 自动批 / 服务 worker 重启**：`sentinel`（统一 daemon CLI） / `restart-chore` / `sshfs-check` / `chore-monitor-*` 自动化套件（board sweep / drift-auto-fix / doc-archive-sweep / route / tick 等，daemon + chore-monitor 内部调）
 
-**REST API 测试**（opt-in）：`xhmapi` / `xhmapi-token-load`
+**REST API 测试**（opt-in）：`orchapi` / `orchapi-token-load`
 
 详细用法见 `scripts/<name>` 头注释（每个工具自带 usage 段）。
 
@@ -377,8 +377,8 @@ bash scripts/install.sh
 | `GIT_WRAPPER` | `git` | git 命令名，可填 wrapper |
 | `TZ_SPEC` | 按本机偏移反推 | 取时用的 **POSIX 固定偏移**串（`LOC-8` → `+0800`，符号与偏移相反）。init 当场自检并回显实得偏移 |
 | `COORD_LANG` | `中文` | 协调文本统一语言（brief / 纠偏 / handoff / 验收说明） |
-| 装 xhmapi？(y/N) | `N` | REST API curl wrapper（opt-in） |
-| `API_HOST` / `API_PREFIX` / `TEST_ACCOUNT` | — | 仅装 xhmapi 时问（`API_PREFIX` 默认 `/v3`，示例 path 用） |
+| 装 orchapi？(y/N) | `N` | REST API curl wrapper（opt-in） |
+| `API_HOST` / `API_PREFIX` / `TEST_ACCOUNT` | — | 仅装 orchapi 时问（`API_PREFIX` 默认 `/v3`，示例 path 用） |
 
 > **为什么时区要单独问一个参数**：所有带时间的状态写入都必须现场取真时间，
 > 而 `TZ=Asia/Shanghai` 这类**地区名写法**在缺 zoneinfo 的容器镜像里**不报错、
@@ -392,7 +392,7 @@ bash scripts/install.sh
 
 - **脚本层零 sed**：全部 `scripts/*` 开头 `source scripts/orchestra-env.sh` 运行时取参——env.sh 用自身位置定位仓根（`ORCH_ROOT`），读仓根 `orchestra.local.conf`（init.sh 生成，**不入 git**），其余参数 `${VAR:-默认}`。**改参数直接编辑 conf，不用重跑 init；升级 `git pull` 即可，脚本文本从不被本地改写、永远 fast-forward**。全参数注释样例见 `orchestra.local.conf.example`
 - **文档层仍 sed 实例化**：`*.md.template`、`sop/*.md`、`.claude/commands/*.md`、`.agents/skills/**`、`docs/**/*.md`、`.prompts-templates/`、`.orchestra/*.conf` 注释是给模型/人读的文本，init.sh 把占位符替换成实值（装机时快照；后来在 conf 改参数，文档示例不会自动跟）
-- **两根语义**：`ORCH_ROOT` = 工具链仓根（脚本 / `var/` 运行态）；`ORCH_WORKSPACE` = 被管项目工作区（状态层 `docs/ai-workflow/`、`.prompts/`、worker cwd），**缺省同根**。单仓形态不用管；把工具链装成独立"编队仓"管别的项目仓时，conf 改一行 `ORCH_WORKSPACE=` 即两根分离（源项目现役形态）
+- **两根语义**：`ORCH_ROOT` = 工具链仓根（脚本 / `var/` 运行态）；`ORCH_WORKSPACE` = 被管项目工作区（状态层 `docs/ai-workflow/`、`.prompts/`、worker cwd），**缺省同根**。单仓形态不用管；把工具链装成独立"编队仓"管别的项目仓时，conf 改一行 `ORCH_WORKSPACE=` 即两根分离
 
 init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`（exec 转发薄壳，天然兼容 runtime 自定位），生成最小 `.claude/settings.local.json`。
 
@@ -425,7 +425,7 @@ init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`�
 ### 自由定制
 
 - **git wrapper**：默认 `git`，有 wrapper（自写 / `gh`）→ init.sh 填 `GIT_WRAPPER`
-- **自写 git wrapper 的 pattern（可选，模板不实体回流凭据缠绕的脚本）**：源项目的 git wrapper 把好几样东西焊在一处，**你想要哪样自己拼**：① **强制 commit author**（脚本层 `export GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL` —— 模板已留 `${GIT_AUTHOR_NAME}`/`${GIT_AUTHOR_EMAIL}` 占位符从你 `git config` 派生，自写 wrapper 直接引用）；② **`add-commit` 原子动词**（`/tmp/<repo>.lock` mkdir 锁罩 stage+commit，防多 worker 并行 stage race）；③ **危险操作硬拦**（`reset --hard` / `clean -f` / `push --force` 脚本层拒绝 + exit 1，不依赖 settings 前缀匹配）；④ **commit 后 auto-push**（push 进锁内串行，失败不阻塞 commit）；⑤ **白名单 stage**（拒绝 `add -A` / `add .` 防污染别 worker 产物）。这些都是纯方法论，但凭据相关（author 邮箱 / ssh key 路径）请填你自己的，别照抄。
+- **自写 git wrapper 的 pattern（可选，模板不实体收录凭据缠绕的脚本）**：一个长出来的 git wrapper 往往把好几样东西焊在一处，**你想要哪样自己拼**：① **强制 commit author**（脚本层 `export GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL` —— 模板已留 `${GIT_AUTHOR_NAME}`/`${GIT_AUTHOR_EMAIL}` 占位符从你 `git config` 派生，自写 wrapper 直接引用）；② **`add-commit` 原子动词**（`/tmp/<repo>.lock` mkdir 锁罩 stage+commit，防多 worker 并行 stage race）；③ **危险操作硬拦**（`reset --hard` / `clean -f` / `push --force` 脚本层拒绝 + exit 1，不依赖 settings 前缀匹配）；④ **commit 后 auto-push**（push 进锁内串行，失败不阻塞 commit）；⑤ **白名单 stage**（拒绝 `add -A` / `add .` 防污染别 worker 产物）。这些都是纯方法论，但凭据相关（author 邮箱 / ssh key 路径）请填你自己的，别照抄。
 - **cli 命令**：默认 `claude`，自定义 alias（如 `cc`）→ init.sh 填 `CLI_CMD`
 - **管家 session 名**：默认 `manager`，偏好 `butler` / `boss` → init.sh 填 `BUTLER_SESSION`
 - **中英文 slash**：英文是主源，中文别名指针自动复制（sshfs 环境 / 中文输入兜底）
@@ -441,7 +441,7 @@ init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`�
 - **Bundled-Workspace-Changes-From race trailer** — 多 worker 并行 commit 时，stage+commit 中间 working tree 被其它 worker 改的"幽灵字节"。脚本层检测到 stage 之外仍有 modified 文件，自动在 commit message 末尾注入 `Bundled-Workspace-Changes-From: ...` trailer，让 git log 显式记录归属
 - **长 idle worker 两步法** — worker jsonl > 72h 不动 + 用户主动判"等触发条件" → 不简单 kill，走两步：① `tmux kill-session` 释放 session（jsonl 留着 `revive` 救活 hot context） ② 派 chore-runner append `resume_here.md` 一条**必含「触发条件」段**
 - **inline_launcher** — `sshfs-check` 这种救活类工具需要 sshfs 死时仍能跑 → install.sh 把 $target 全文 inline 进 launcher，sed 替换 `source` 行为库内容
-- **xhmgit add-commit 原子动词**（可选） — 多 worker 并行 commit 用 `/tmp/<repo>.lock` mkdir 锁罩着 stage+commit + 开始前 stage 区干净检查 + commit message 走 stdin
+- **`add-commit` 原子动词**（可选） — 多 worker 并行 commit 用 `/tmp/<repo>.lock` mkdir 锁罩着 stage+commit + 开始前 stage 区干净检查 + commit message 走 stdin
 
 ### Tabby / iTerm / Windows Terminal Bell 配置
 
@@ -453,9 +453,9 @@ init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`�
 
 ---
 
-## 番外：源项目架构演进（2026-07 → 2026-08）
+## 番外：架构演进（2026-07 → 2026-08）
 
-源项目规模长到 8 个项目仓并行后做了两轮架构升级。**runtime 参数化**（2026-07）与
+规模长到 8 个项目仓并行后做了两轮架构升级。**runtime 参数化**（2026-07）与
 **规则真相层级重构**（2026-08，见 Pattern 9）都已**实体迁入本模板**；其余保持
 "单仓起步"形态、只做 pattern 叙事回流（长大了再抄）：
 
@@ -471,9 +471,9 @@ init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`�
 
 ---
 
-## 番外：跨主机源切换（小红猫 V3 特化，未抽进模板）
+## 番外：跨主机源切换（环境特化，未抽进模板）
 
-源项目通过 sshfs 挂载 Windows / Mac 端 git 工作树到 Linux 服务器，衍生出 `xhmount-win` / `xhmount-mac` 切源工具 + `xhmgit` git dispatcher。**模板未集成**（多数项目 git 在本地），但 pattern 可借鉴：
+把 Windows / Mac 端的 git 工作树 sshfs 挂到 Linux 服务器跑时，会衍生出一套「切源工具 + git dispatcher」。**模板未集成**（多数项目 git 在本地），但 pattern 可借鉴：
 
 - **sshfs 挂主代码 + git 本机直跑** — sshfs 跑 git status 慢 100-200x，分离即可
 - **dispatcher 模式** — `/tmp/<project>-current-source` state 文件 + wrapper 读 state 选 backend
@@ -483,7 +483,7 @@ init.sh 尾部照旧跑 `scripts/install.sh` 装 launcher 到 `/usr/local/bin/`�
 
 ## 致谢
 
-源于小红猫 V3（Flutter 项目，宠物 AI 守护平台）35 天 / 8000+ commit 实战 dogfood 迭代。SOP 改造每次都有 case 编号，模板里 case 编号已脱敏成"5-14 / 5-15 / 5-20" 等日期短码。
+这套东西不是设计出来的，是一个真实项目连续 35 天、8000+ commit 的 dogfood 迭代里被逼出来的——每次改 SOP 背后都有一个具体踩坑的 case。模板里的 case 编号已收敛成 "5-14 / 5-15 / 5-20" 这类日期短码。
 
 ---
 

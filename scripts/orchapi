@@ -1,16 +1,16 @@
 #!/bin/bash
-# xhmapi - REST API curl wrapper for all workers（V3 API 测试苦力替代）
+# orchapi - REST API curl wrapper for all workers（V3 API 测试苦力替代）
 #
 # 用法：
-#   xhmapi GET /some/path
-#   xhmapi GET '/some/path?foo=bar'
-#   xhmapi POST /some/path '{"field":"value"}'
-#   xhmapi -u <account> GET /path             # 切账号（默认 $ORCH_TEST_ACCOUNT）
-#   xhmapi -t <token> GET /path               # 临时 token 入参（不读 token 文件）
-#   xhmapi --raw GET /path                    # 不 jq 美化输出原始 body
-#   xhmapi --no-exit-fail GET /path           # code!=0 不 exit 1（管道兼容）
-#   xhmapi -v GET /path                       # verbose（含 request/response header）
-#   xhmapi -h                                  # usage
+#   orchapi GET /some/path
+#   orchapi GET '/some/path?foo=bar'
+#   orchapi POST /some/path '{"field":"value"}'
+#   orchapi -u <account> GET /path             # 切账号（默认 $ORCH_TEST_ACCOUNT）
+#   orchapi -t <token> GET /path               # 临时 token 入参（不读 token 文件）
+#   orchapi --raw GET /path                    # 不 jq 美化输出原始 body
+#   orchapi --no-exit-fail GET /path           # code!=0 不 exit 1（管道兼容）
+#   orchapi -v GET /path                       # verbose（含 request/response header）
+#   orchapi -h                                  # usage
 #
 # 默认：
 #   host = $ORCH_API_HOST（orchestra.local.conf 配；opt-in 参数，未配置时防呆退出）
@@ -23,26 +23,26 @@
 # token 缓存路径：$ORCH_VAR/tokens（工具链自己的 var 目录、随基建仓走），
 #   不放被管业务仓——避免往用户项目工作区塞敏感文件 / 污染其 git status。
 #
-# 配套：xhmapi-token-load 抽 token / 切账号
+# 配套：orchapi-token-load 抽 token / 切账号
 
 set -uo pipefail
 
 # runtime 参数点（ORCH_* 全集；每台差异写 orchestra.local.conf）
 source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
 
-# 防呆：API host 是 opt-in 参数，未配置（空值）直接拒绝（XHMAPI_HOST env 临时覆盖除外）
-if [ -z "${XHMAPI_HOST:-}" ] && [ -z "${ORCH_API_HOST:-}" ]; then
+# 防呆：API host 是 opt-in 参数，未配置（空值）直接拒绝（ORCHAPI_HOST env 临时覆盖除外）
+if [ -z "${ORCHAPI_HOST:-}" ] && [ -z "${ORCH_API_HOST:-}" ]; then
   echo "❌ ORCH_API_HOST 未配置 —— 在 orchestra.local.conf 配 ORCH_API_HOST=https://your-api-host 后再用" >&2
   exit 2
 fi
 
-HOST="${XHMAPI_HOST:-${ORCH_API_HOST}}"
+HOST="${ORCHAPI_HOST:-${ORCH_API_HOST}}"
 TOKEN_DIR="${ORCH_VAR}/tokens"
 DEFAULT_ACCOUNT="${ORCH_TEST_ACCOUNT}"
 
 usage() {
   cat <<EOF
-用法：xhmapi [-u <account>] [-t <token>] [--raw] [--no-exit-fail] [-v] [-h] <method> <path> [body_json]
+用法：orchapi [-u <account>] [-t <token>] [--raw] [--no-exit-fail] [-v] [-h] <method> <path> [body_json]
 
 参数：
   <method>    GET / POST / PUT / PATCH / DELETE
@@ -58,9 +58,9 @@ usage() {
   -h                 显示本帮助
 
 环境变量：
-  XHMAPI_HOST   覆盖默认 host（默认 \$ORCH_API_HOST = ${HOST}）
+  ORCHAPI_HOST   覆盖默认 host（默认 \$ORCH_API_HOST = ${HOST}）
 
-依赖：curl + jq + $TOKEN_DIR/<account>.txt（用 xhmapi-token-load 抽取）
+依赖：curl + jq + $TOKEN_DIR/<account>.txt（用 orchapi-token-load 抽取）
 EOF
 }
 
@@ -119,9 +119,9 @@ else
   if [ ! -f "$TOKEN_FILE" ]; then
     cat >&2 <<EOF
 ❌ token 文件不存在: $TOKEN_FILE
-   抽取：xhmapi-token-load $ACCOUNT
-   或粘贴：xhmapi-token-load $ACCOUNT --paste
-   或临时：xhmapi -t <token> ...
+   抽取：orchapi-token-load $ACCOUNT
+   或粘贴：orchapi-token-load $ACCOUNT --paste
+   或临时：orchapi -t <token> ...
 EOF
     exit 2
   fi

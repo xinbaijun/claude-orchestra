@@ -49,7 +49,7 @@ BUTLER="$ORCH_WORKSPACE/docs/ai-workflow/butler_decisions.md"
 # ========== 1. butler_commit ==========
 # 把 butler_decisions.md dirty 改动单文件 commit；clean 时跳过。
 # 用法：butler_commit
-# ── 安全写闸口（回流自源项目：裸 `awk > tmp && mv` 在网络文件系统上会静默留下
+# ── 安全写闸口（回流自上游：裸 `awk > tmp && mv` 在网络文件系统上会静默留下
 #    半写入或 0 字节的板）──────────────────────────────────────────────────
 #
 # 四道闸，任一不过就**保持原板不变**并返回非 0：

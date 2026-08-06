@@ -93,7 +93,7 @@ fi
 # fuzzy 处理：resolve (5) 的匹配 regex 是全锚定 ^<base>-L[012]-F[0-4]$ —— 只会命中
 # 同基名不同后缀，匹不到"名字相近的非预期 session"。真正的风险只有「同基名多个 live
 # session 撞车」（异常态，如 revive --as 双胞胎）。
-# → 唯一命中：直接 kill，打印 resolved trace（源项目实测：强制二次确认时大量调用方
+# → 唯一命中：直接 kill，打印 resolved trace（上游实测：强制二次确认时大量调用方
 #   被迫先 tmux ls 探全名再重跑，两跳净亏）；≥2 候选：列全名单拒绝执行，让调用方挑。
 if [[ "${RESOLVE_KIND:-}" == "fuzzy" ]]; then
   _base="${INPUT%-L[0-9]-F[0-9]}"

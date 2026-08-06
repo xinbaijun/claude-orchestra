@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # orchestra-env.sh — 工具链统一参数点（runtime 参数化，2026-07 从装机 sed 体系迁入）
 #
-# 设计（源项目同款三层求值）：
+# 设计（三层求值）：
 # - ORCH_ROOT 自定位：本文件住 $ORCH_ROOT/scripts/，父目录即根（基建在哪）——clone 到哪都对，零配置
 # - ORCH_WORKSPACE：被管项目工作区根（docs/ai-workflow 状态层 / .prompts / worker cwd 在哪）。
 #   缺省 = $ORCH_ROOT（单仓形态同根零配置）；把工具链装在独立"编队仓"管别的项目仓时，
@@ -11,7 +11,7 @@
 #   WORKSPACE/PREFIX 派生值还是旧的
 # - 所有参数 env 先行（外部 export 优先于默认值）；orchestra.local.conf 不入 git（.gitignore 已排），
 #   每台机器/每个实例差异只写它，脚本文本永远不改——升级 = git pull 即可
-# - ⚠️ 尾部条件一律 if 形式不能 `&&` 短路（set -e 的消费方 source 本文件会当场死，源项目实证回归）
+# - ⚠️ 尾部条件一律 if 形式不能 `&&` 短路（set -e 的消费方 source 本文件会当场死，实测回归）
 #
 # 分类速记：基建态挂 ORCH_ROOT（scripts/var/pidfile/audit log）；
 #           工作区态挂 ORCH_WORKSPACE（docs/ai-workflow 状态层/.prompts/WORKDIR/jsonl）

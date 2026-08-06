@@ -111,18 +111,18 @@ COORD_LANG=$(ask COORD_LANG "团队协调文本统一语言（如 中文 / Engli
 # 特殊布局要覆盖的话，手工在 orchestra.local.conf 写 ORCH_JSONL_DIR=... 即可。
 JSONL_DIR="$HOME/.claude/projects/${WORKSPACE//[^a-zA-Z0-9]/-}"
 
-# xhmapi opt-in（仅做 REST API 项目时才用）
+# orchapi opt-in（仅做 REST API 项目时才用）
 echo ""
-if [[ -n "$ORCH_API_HOST" ]]; then _xhmapi_default="y"; else _xhmapi_default="n"; fi
-read -p "$(echo -e "${B}是否启用 xhmapi REST API curl wrapper？${R} [${YELLOW}$_xhmapi_default${R}]: ")" enable_xhmapi
-enable_xhmapi="${enable_xhmapi:-$_xhmapi_default}"
-if [[ "$enable_xhmapi" =~ ^[Yy]$ ]]; then
-  INSTALL_XHMAPI=1
+if [[ -n "$ORCH_API_HOST" ]]; then _orchapi_default="y"; else _orchapi_default="n"; fi
+read -p "$(echo -e "${B}是否启用 orchapi REST API curl wrapper？${R} [${YELLOW}$_orchapi_default${R}]: ")" enable_orchapi
+enable_orchapi="${enable_orchapi:-$_orchapi_default}"
+if [[ "$enable_orchapi" =~ ^[Yy]$ ]]; then
+  INSTALL_ORCHAPI=1
   API_HOST=$(ask API_HOST "API host（如 https://api.example.com）" "${ORCH_API_HOST:-https://api.example.com}")
   API_PREFIX=$(ask API_PREFIX "API 版本前缀（示例 path 用，如 /v3）" "$ORCH_API_PREFIX")
   TEST_ACCOUNT=$(ask TEST_ACCOUNT "默认测试账号短名（token 文件 scripts/.tokens/<acct>.txt）" "${ORCH_TEST_ACCOUNT:-test_user}")
 else
-  INSTALL_XHMAPI=0
+  INSTALL_ORCHAPI=0
   # 不启用时这三个值只喂文档层 sed（示例可读），不写 conf
   API_HOST="https://api.example.com"
   API_PREFIX="/v3"
@@ -145,7 +145,7 @@ cat <<EOF
   JSONL_DIR        = $JSONL_DIR  (runtime 由 orchestra-env.sh 派生，仅文档示例用)
   TZ_SPEC          = $TZ_SPEC  →  $TZ_OFFSET
   COORD_LANG       = $COORD_LANG
-  INSTALL_XHMAPI   = $INSTALL_XHMAPI
+  INSTALL_ORCHAPI   = $INSTALL_ORCHAPI
   API_HOST         = $API_HOST
   API_PREFIX       = $API_PREFIX
   TEST_ACCOUNT     = $TEST_ACCOUNT
@@ -177,7 +177,7 @@ if [[ -n "$PROJECT_SUBDIR" ]];                       then add_conf "ORCH_PROJECT
 add_conf "ORCH_TZ_SPEC=\"$TZ_SPEC\""
 add_conf "ORCH_TZ_OFFSET=\"$TZ_OFFSET\""
 if [[ "$COORD_LANG" != "中文" ]];                    then add_conf "ORCH_COORD_LANG=\"$COORD_LANG\""; fi
-if [[ "$INSTALL_XHMAPI" = "1" ]]; then
+if [[ "$INSTALL_ORCHAPI" = "1" ]]; then
   add_conf "ORCH_API_HOST=\"$API_HOST\""
   if [[ "$API_PREFIX" != "/v3" ]]; then add_conf "ORCH_API_PREFIX=\"$API_PREFIX\""; fi
   add_conf "ORCH_TEST_ACCOUNT=\"$TEST_ACCOUNT\""
@@ -270,10 +270,10 @@ done
 echo ""
 echo -e "${B}${BLUE}[3/4] 装 launcher 到 $ORCH_BIN_DIR/...${R}"
 if [[ -w "$ORCH_BIN_DIR" ]]; then
-  INSTALL_XHMAPI=$INSTALL_XHMAPI bash "$INIT_DIR/scripts/install.sh"
+  INSTALL_ORCHAPI=$INSTALL_ORCHAPI bash "$INIT_DIR/scripts/install.sh"
 else
   echo -e "  ${YELLOW}⚠️  $ORCH_BIN_DIR 不可写${R}"
-  echo "     要么 sudo INSTALL_XHMAPI=$INSTALL_XHMAPI bash scripts/install.sh；要么自己 PATH 加 $INIT_DIR/scripts/"
+  echo "     要么 sudo INSTALL_ORCHAPI=$INSTALL_ORCHAPI bash scripts/install.sh；要么自己 PATH 加 $INIT_DIR/scripts/"
 fi
 
 # 5. 生成最小 settings.local.json
@@ -373,20 +373,20 @@ cat <<EOF
        myjsonl               # 当前 cc jsonl UUID
        sshfs-check           # 检 $WORKSPACE 挂载健康（若在 sshfs 环境）
 EOF
-if [[ "$INSTALL_XHMAPI" = "1" ]]; then
+if [[ "$INSTALL_ORCHAPI" = "1" ]]; then
 cat <<EOF
-       which xhmapi xhmapi-token-load
-       xhmapi-token-load --list   # 当前已存 token
+       which orchapi orchapi-token-load
+       orchapi-token-load --list   # 当前已存 token
 
-  5. xhmapi 用法（REST API curl wrapper）：
-       xhmapi-token-load $TEST_ACCOUNT --paste  # 粘贴 token 入库
-       xhmapi GET /some/path                    # 调接口
+  5. orchapi 用法（REST API curl wrapper）：
+       orchapi-token-load $TEST_ACCOUNT --paste  # 粘贴 token 入库
+       orchapi GET /some/path                    # 调接口
        host / 账号配置在 orchestra.local.conf（ORCH_API_HOST / ORCH_TEST_ACCOUNT）
 EOF
 fi
 cat <<EOF
 
-  $([ "$INSTALL_XHMAPI" = "1" ] && echo "6." || echo "5.") 想了解每个命令的详细 SOP（真身在 sop/，.claude/commands/ 只是薄壳）：
+  $([ "$INSTALL_ORCHAPI" = "1" ] && echo "6." || echo "5.") 想了解每个命令的详细 SOP（真身在 sop/，.claude/commands/ 只是薄壳）：
        cat sop/butler.md
        cat sop/dispatch.md
        ls  sop/

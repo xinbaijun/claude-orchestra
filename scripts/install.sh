@@ -10,7 +10,7 @@
 #
 # 用法：
 #   bash scripts/install.sh
-#   INSTALL_XHMAPI=1 bash scripts/install.sh   # 也装 REST API curl wrapper（opt-in）
+#   INSTALL_ORCHAPI=1 bash scripts/install.sh   # 也装 REST API curl wrapper（opt-in）
 # 之后任何 shell（包括 Claude 非交互 Bash）都能直接调工具名。
 # 幂等：重复跑只会覆盖 launcher，不会重复污染。
 
@@ -182,13 +182,13 @@ for cm in "$ORCH_ROOT"/scripts/chore-monitor-* "$ORCH_ROOT"/scripts/sentinel-jso
   fi
 done
 
-# ---- API curl wrapper（opt-in，仅 INSTALL_XHMAPI=1 时装）----
+# ---- API curl wrapper（opt-in，仅 INSTALL_ORCHAPI=1 时装）----
 # 用途：worker 一行 curl 测后端 REST API（含 token 自动管理）
 # 业务相关，不强装；不做 REST API 项目可永远不开
-if [ "${INSTALL_XHMAPI:-0}" = "1" ]; then
-  install_launcher xhmapi                 "$ORCH_ROOT/scripts/xhmapi"
-  install_launcher xhmapi-token-load      "$ORCH_ROOT/scripts/xhmapi-token-load"
-  echo "ℹ️  xhmapi opt-in 装好；host / 账号配置在仓根 orchestra.local.conf（ORCH_API_HOST / ORCH_TEST_ACCOUNT）"
+if [ "${INSTALL_ORCHAPI:-0}" = "1" ]; then
+  install_launcher orchapi                 "$ORCH_ROOT/scripts/orchapi"
+  install_launcher orchapi-token-load      "$ORCH_ROOT/scripts/orchapi-token-load"
+  echo "ℹ️  orchapi opt-in 装好；host / 账号配置在仓根 orchestra.local.conf（ORCH_API_HOST / ORCH_TEST_ACCOUNT）"
 fi
 
 # ----- tmux bell 透传配置（幂等追加到 ~/.tmux.conf） -----
@@ -267,6 +267,6 @@ echo "   jsonl-status                # 全部 session（除管家 ${ORCH_BUTLER_
 echo "   myjsonl                     # 自查 cc jsonl UUID"
 echo "   sshfs-check                 # 检 ${ORCH_WORKSPACE} 挂载健康"
 echo "   tmux show-options -g | grep -E 'bell-action|visual-bell|history-limit'"
-if [ "${INSTALL_XHMAPI:-0}" = "1" ]; then
-  echo "   which xhmapi xhmapi-token-load"
+if [ "${INSTALL_ORCHAPI:-0}" = "1" ]; then
+  echo "   which orchapi orchapi-token-load"
 fi

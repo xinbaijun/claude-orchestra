@@ -30,7 +30,7 @@ description: 项目管家（project-butler）专属 SOP —— 在自己命名�
 
 ## 0.2 接班 / 冷启动恢复（你是新开的 PB 对话时，第一件事）
 
-跟真管家每次新会话靠读 `ORCHESTRA.md + 几个状态文件` 几分钟回到状态一样，**你的状态也外置在文件里**，新对话冷读就能重建——不用前任 PB 临时派 worker 合成一份会过期的快照。
+跟管家每次新会话靠读 `ORCHESTRA.md + 几个状态文件` 几分钟回到状态一样，**你的状态也外置在文件里**，新对话冷读就能重建——不用前任 PB 临时派 worker 合成一份会过期的快照。
 
 **先判该热恢复还是冷启动**：
 
@@ -182,7 +182,7 @@ kill-worker ${SESSION_PREFIX}<projectx>-<subtask>-L<n>-F<n> '- YYYY-MM-DD ⚪ `<
 
 时间戳必须 `date '+%Y-%m-%d %H:%M'` 取，禁脑补。commit 走 piggyback（Edit-only，下次业务 commit 自动 sweep）。轻量项目也可把决策折进进度文档，不强求单独建文件。
 
-## 5.6 上下文卫生 — PB 不直接吞 verbose 过程结果（源项目某多批次 UI 批量项目实战沉淀，2026-06-15）
+## 5.6 上下文卫生 — PB 不直接吞 verbose 过程结果（上游某多批次 UI 批量项目实战沉淀，2026-06-15）
 
 **核心教训**：烧 PB 上下文的不是派单/决策（都几行），是**verbose 结果回流**——把"跑 verifier""收子任务过程"这种长 transcript 直接揽进自己上下文。多批次项目这会让 PB 上下文几小时就见底。
 
@@ -199,10 +199,10 @@ kill-worker ${SESSION_PREFIX}<projectx>-<subtask>-L<n>-F<n> '- YYYY-MM-DD ⚪ `<
 
 **判断口径**：一个动作会不会让 >10k token 的过程性内容回流进 PB 上下文？会 → 插蒸馏层（协调 worker / tmux worker 精炼 talk / 落盘让 worker 读）。决策本身（几行）才留 PB。
 
-## 5.7 开 wave 前的三个流程优化（源项目某 UI 批量项目跑完 6 批的实战沉淀，2026-06-15）
+## 5.7 开 wave 前的三个流程优化（上游某 UI 批量项目跑完 6 批的实战沉淀，2026-06-15）
 
 **A. 判卷管线「先 shakedown 再开 wave」** 🔴 最该改
-源项目实战教训：建到一半才陆续发现约 6 个判卷/验收管线 bug（尺寸不匹配、环境变量破工具、掩码参数 footgun、lint 边界崩溃等），每个都得停下开一轮 harden。**正解**：开批 1 build **之前**，先拿 1-2 个代表项**跑完整管线一遍**（spec→coder→渲染基准→lint→像素/规则判卷→verifier 全链路），把判卷/验收管线的坑**一次性前置炸出来**修掉。前置 shakedown ≪ build 到一半反复打补丁。
+实战教训：建到一半才陆续发现约 6 个判卷/验收管线 bug（尺寸不匹配、环境变量破工具、掩码参数 footgun、lint 边界崩溃等），每个都得停下开一轮 harden。**正解**：开批 1 build **之前**，先拿 1-2 个代表项**跑完整管线一遍**（spec→coder→渲染基准→lint→像素/规则判卷→verifier 全链路），把判卷/验收管线的坑**一次性前置炸出来**修掉。前置 shakedown ≪ build 到一半反复打补丁。
 
 **B. 每批是 ~80% 重复循环 → 模板化**
 每批 PB 都手搓几乎一样的 prompt（spec worker → coder → 验 → 页级 coder → 验）。**正解**：备一个 **batch-runner 模板**（参数化：模块/清单/产物列表），把"协调 worker 收判卷""prep-wave→并行 wave""设计稿为准 / SPEC-BUG 分流"以及判卷工具的已知 footgun 姿势焊进去。少手搓 + §5.6 从模板就带上。
@@ -210,7 +210,7 @@ kill-worker ${SESSION_PREFIX}<projectx>-<subtask>-L<n>-F<n> '- YYYY-MM-DD ⚪ `<
 **C. 共享依赖 prep-wave 先建 commit，再并行干批**
 有跨任务共享依赖（如公共组件/壳）时，**先建该批新公共依赖（prep wave，commit 主分支）→ 再并行干批（worktree 从含依赖的主分支分出）**。避免 worktree 之间等共享依赖的 race。
 
-**配套铁律（每批必做，verifier 指令里写死）**：① 让 verifier **拆解超阈差异（环境噪声/字体顶替 vs 真错）** ② 让 verifier **查掩码/豁免区是不是全盖刷分**。源项目 5 批每批都靠这俩揪出 coder self-claim 失实（约 6 次）。**coder 自检不可信，对抗判卷不能省。**
+**配套铁律（每批必做，verifier 指令里写死）**：① 让 verifier **拆解超阈差异（环境噪声/字体顶替 vs 真错）** ② 让 verifier **查掩码/豁免区是不是全盖刷分**。上游 5 批每批都靠这俩揪出 coder self-claim 失实（约 6 次）。**coder 自检不可信，对抗判卷不能省。**
 
 ## 5.8 人审画廊（review gallery）pattern
 

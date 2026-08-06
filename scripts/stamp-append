@@ -3,7 +3,7 @@
 #
 # 治：butler_decisions.md / 各项目管家（PB）<project>-decisions.md 留痕的三跳日常
 #   date '+%Y-%m-%d %H:%M' → Read 段头拿上下文 → Edit 段 header 下方插行
-# （源项目实测：纯 date 调用高频出现且大量紧跟对 *-decisions.md 的 Edit；工作流「⏰ 时间戳
+# （上游实测：纯 date 调用高频出现且大量紧跟对 *-decisions.md 的 Edit；工作流「⏰ 时间戳
 #   必须 date 取」硬规则使 date 一跳省不掉 → 收进脚本内自动取，杜绝脑补漂移）
 #
 # 用法：
@@ -75,7 +75,7 @@ LINE="- $NOW | $BODY"
 
 # 防重：段内（header 行之后）已有同 BODY（忽略时间戳）→ 跳过
 # 注：不能 tail | grep -q —— pipefail 下 grep -q 命中即退，tail 吃 SIGPIPE 使管道非零，
-# 防重条件恒假（源项目首版实测踩坑）。先变量承接再 herestring grep。
+# 防重条件恒假（上游首版实测踩坑）。先变量承接再 herestring grep。
 _seg=$(tail -n +"$HEADER_LN" "$FILE")
 if grep -qF "| $BODY" <<< "$_seg" 2>/dev/null; then
   echo "ℹ️  跳过：段内已存在同内容条目（误重跑防护）—— $BODY"

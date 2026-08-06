@@ -68,7 +68,7 @@
 
 ## opt-in / 环境相关
 
-`xhmapi` / `xhmapi-token-load`（REST API curl wrapper，`init.sh` 询问是否安装）、
+`orchapi` / `orchapi-token-load`（REST API curl wrapper，`init.sh` 询问是否安装）、
 `sshfs-check` / `sshfs_healthy.sh`（sshfs 环境健康检查，非 sshfs 部署可忽略）、
 `jsonl-status` / `myjsonl` / `jsonl-tail-probe`（会话记录反查，仅作**可选考古**用途——
 不写入 board 作为恢复凭据，不在运行时之间转换）。

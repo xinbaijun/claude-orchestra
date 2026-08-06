@@ -1,13 +1,13 @@
 #!/bin/bash
-# xhmapi-token-load - 从 dio Prettier log 抽 token / 管理 V3 API tokens
+# orchapi-token-load - 从 dio Prettier log 抽 token / 管理 V3 API tokens
 #
 # 用法：
-#   xhmapi-token-load <account>                        # 从默认 log 抽
-#   xhmapi-token-load <account> --from <log>           # 指定 log 源
-#   xhmapi-token-load <account> --paste                # 从 stdin 粘贴（手填）
-#   xhmapi-token-load --list                           # 列已有 token + payload 摘要
-#   xhmapi-token-load --verify <account>               # 校验 token 字段 + exp 过期
-#   xhmapi-token-load -h                                # usage
+#   orchapi-token-load <account>                        # 从默认 log 抽
+#   orchapi-token-load <account> --from <log>           # 指定 log 源
+#   orchapi-token-load <account> --paste                # 从 stdin 粘贴（手填）
+#   orchapi-token-load --list                           # 列已有 token + payload 摘要
+#   orchapi-token-load --verify <account>               # 校验 token 字段 + exp 过期
+#   orchapi-token-load -h                                # usage
 #
 # 抽取逻辑（基于 Flutter dio Prettier 日志格式；其它后端日志格式可改 extract_token）：
 #   1. grep "║ Bearer eyJhbGc" 找最后匹配（最新登录）
@@ -44,10 +44,10 @@ pick_default_log() {
 
 usage() {
   cat <<EOF
-用法：xhmapi-token-load <account> [--from <log>] [--paste]
-      xhmapi-token-load --list
-      xhmapi-token-load --verify <account>
-      xhmapi-token-load -h
+用法：orchapi-token-load <account> [--from <log>] [--paste]
+      orchapi-token-load --list
+      orchapi-token-load --verify <account>
+      orchapi-token-load -h
 
 参数：
   <account>             账号短名（如 139 / 178 / test_xxx）
@@ -175,7 +175,7 @@ fi
 
 if [ "$1" = "--list" ]; then
   if [ ! -d "$TOKEN_DIR" ] || [ -z "$(ls -A "$TOKEN_DIR" 2>/dev/null | grep -v README)" ]; then
-    echo "ℹ️  $TOKEN_DIR 目录空（先跑 xhmapi-token-load <account> 抽 token）"
+    echo "ℹ️  $TOKEN_DIR 目录空（先跑 orchapi-token-load <account> 抽 token）"
     exit 0
   fi
   for f in "$TOKEN_DIR"/*.txt; do
