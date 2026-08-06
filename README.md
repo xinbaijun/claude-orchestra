@@ -19,8 +19,9 @@
 
 读完下面 10 个 Pattern，你可以：
 
-- **轻量借鉴**：抄 1-2 个 pattern 到自己 repo 手动复刻（不装本 repo），最低门槛是改 5 个 markdown 文件 + 1 个规则文件
-- **全套复用**：clone + `bash init.sh` 装一套（详见底部「参考实现」段）
+- **装成 skill**：把 `skill/claude-orchestra/` 拷进你项目的 `.claude/skills/`，让你的 AI 按你的项目习惯接进去（自包含，不用 clone 本仓、不用 tmux）
+- **轻量借鉴**：抄 1-2 个 pattern 手动复刻，最低门槛是建几个 markdown 文件 + 在规则文件里加一段读法
+- **全套复用**：clone + `bash init.sh -y` 装一套（详见底部「想直接试」段）
 
 ---
 
@@ -333,12 +334,37 @@ AGENT 的四条红线：**不亲自实现**（唯一可写文件是自己的委�
 
 ## 想直接试
 
+三条路，按你想投入多少选。**推荐从第一条开始。**
+
+### 路 A — 装成 skill（最轻，不改你的项目结构）
+
+把 `skill/claude-orchestra/` 拷进你自己项目的 `.claude/skills/`，然后在对话里说
+「把编队工作流接进来」即可。
+
+```bash
+mkdir -p .claude/skills
+cp -r <本仓>/skill/claude-orchestra .claude/skills/
+```
+
+它**自包含**——不需要 clone 本仓、不装脚本、不要 tmux。你的 AI 会先问你
+「同时开几个对话、会不会隔天接着做」，据此决定装到哪一档，然后把状态层与规则层
+按**你的项目习惯**建起来。已有的文件不覆盖。
+
+**适合**：想先要方法不想要工具链、项目目录已有自己的约定、或者只想拿 1-2 个 pattern。
+
+### 路 B — clone 全套（要 tmux 派单、可靠投递、监督 daemon 时）
+
 ```bash
 git clone git@github.com:xinbaijun/claude-orchestra.git
 cd claude-orchestra
-bash init.sh        # 交互填几个参数；自动落位三个模板
+bash init.sh -y     # 零提问，全默认（想逐项过一遍就去掉 -y）
 bash scripts/install.sh
 ```
+
+**别在 `init.sh` 里纠结参数**。所有值事后都能改：部署参数编辑仓根
+`orchestra.local.conf`（脚本运行时读取，改完立即生效，不用重跑 init）；
+项目事实编辑 `PROJECT.md`。而且你多半是**让 AI 在用这套东西**——把项目情况告诉它，
+它自己会调。先 `-y` 装上跑起来，比在这儿逐项想清楚划算得多。
 
 `init.sh` 会把三个模板落位（已存在的不覆盖，重跑不会冲掉你填过的内容）：
 
@@ -349,6 +375,11 @@ bash scripts/install.sh
 | `PROJECT.md` | **你** | **要填**：技术栈 / 目录 / 部署铁律 / 项目坑 |
 
 跑完起管家 `tmux new -s manager -d` → `claude` → 在管家对话里打 `/butler` 看全局。
+
+### 路 C — 什么都不装，手抄 1-2 个 pattern
+
+读上面 10 个 Pattern，每个都带「自己怎么借鉴（不装本 repo）」小节。
+最低门槛是建几个 markdown 文件 + 在你的规则文件里加一段读法。
 
 想先看**三层编排**（真管家 → 项目 PB → PB 自派子 worker）的真实感文件长什么样：读 `examples/three-tier-demo/README.md`——全虚构、免安装、5 分钟看懂留痕文件怎么串（Pattern 8 的实例）。
 
