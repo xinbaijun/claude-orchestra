@@ -125,8 +125,8 @@ tspawn --task "<子任务描述>" ${SESSION_PREFIX}<projectx>-<subtask> .prompts
 **但「report 你」= 申请验收，不等于可以直接收**。收回前必须走完这一段（与真管家同规，见 `sop/dispatch.md`「验收流程」）：
 
 1. 子 worker 的 owned 交付改动必须**已 commit**，且 owned 路径无残留 staged/unstaged/untracked、staged 区为空；拿到**主 commit SHA**。
-2. **保持它存活**，另派一个**有界 fresh reviewer**，以该 SHA 为对象独立做语义 diff 审查 + 相称验证/测试。**实现 worker 不得自审**，你也不要亲自代替 reviewer 重跑常规审查。
-3. review 要求修改 → **退回原 worker**返工；返工只能**新增 follow-up commit**（不 amend/rewrite），再按新 SHA 复验。
+2. **保持它存活**，另派一个 **有界 fresh reviewer**（必须是**独立新会话**，上下文不得从实现方 fork/继承——fork 出来的进程内子代理**不算 review**），以该 SHA 为对象独立做语义 diff 审查 + 相称验证/测试。**实现 worker 不得自审**，你也不要亲自代替 reviewer 重跑常规审查。
+3. review 要求修改 → **退回原 worker**返工；返工只能**新增 follow-up commit**（不 amend/rewrite）。**每件工作只有一次 review**——返工完成即进入下一阶段，**不再送审、不复验**。
 4. 你的角色是**评估 reviewer 的证据**并做验收决定；证据缺失或自相矛盾时才做最小定点 spot-check。
 5. 全部通过后才 `kill-worker`，并把未完成触发器留在项目状态里。
 

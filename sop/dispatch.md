@@ -43,11 +43,13 @@ state/board helper、派单、纠偏、验收决定、`kill-worker`。
 ### 验收流程（派单人的义务，不能省）
 
 1. 实现 worker 报完成 = **申请验收**，不是验收通过。
-2. **保持实现 worker 存活**，另派**有界 fresh reviewer**，以其 commit SHA 为对象独立做
+2. **保持实现 worker 存活**，另派 **有界 fresh reviewer**（必须是**独立新会话**，上下文不得从实现方 fork/继承——fork 出来的进程内子代理**不算 review**），以其 commit SHA 为对象独立做
    语义 diff 审查 + 相称的验证/测试命令。
 3. **不得验收未提交的 worktree**，也不得验收 owned 路径仍有 untracked 的工作。
-4. review 失败 → **退回原实现 worker**返工；返工只能**新增 follow-up commit**，
-   不得 amend/rewrite，之后按新 SHA 复验。
+4. review 失败 → **退回原实现 worker**返工；返工只能**新增 follow-up commit**，不得 amend/rewrite。
+   **每件工作只有一次 review**：返工完成后**直接进入下一阶段，不再送审、不复验**。
+   因此 reviewer brief 必须写明「这是本件工作唯一一次 review」，返工点要**一次写全、写到可直接执行**，
+   不得留「建议后续再看」这类挂账；但 review 标准一字不变，**不得为凑 P 级把不成立的问题算上**。
 5. 你自己**不要**替代 reviewer 重跑常规语义审查或完整测试。只有 reviewer 证据缺失、
    自相矛盾、或与另一 reviewer/当前状态冲突时，才说明具体缺口并做**最小定点 spot-check**。
 6. 纯只读 reviewer 若**完全没改 tracked 文件**，其报告无需再派 reviewer；
@@ -177,8 +179,8 @@ upsert `session_board.md` 自己那行 → 该登的待测登 `pending_tests.md`
 
 任务 owned 的交付改动（**含新建的 untracked 文件**）必须在**申请验收前**完成 commit。
 申请时 owned 路径不得残留 staged/unstaged/untracked，staged 区必须为空；
-汇报里给出**主 commit SHA** —— 我会另派独立 fresh reviewer 以该 SHA 为对象审查，**你不自审**。
-review 要求修改 → 你在已审 commit 基础上**新增 follow-up commit**（不 amend）后按新 SHA 复验。
+汇报里给出**主 commit SHA** —— 我会另派独立 fresh reviewer（独立新会话，非 fork 子代理）以该 SHA 为对象审查，**你不自审**。这是本件工作**唯一一次 review**。
+review 要求修改 → 你在已审 commit 基础上**新增 follow-up commit**（不 amend），**一次返工到位后直接进入下一阶段，不再送审也不等复验**。
 
 **不要自动走 /done**。/done 8 步含"任务完结"语义，完工回报后派单人会 `kill-worker` 收回、丢失热 context。/done 由用户拍板触发。
 

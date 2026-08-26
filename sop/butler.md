@@ -26,13 +26,13 @@ description: 进入"管家模式"——只读所有状态文档，汇总现状�
 
 ### 验收面的边界（同样是硬约束）
 
-- worker 报完成 = **申请验收**。你的动作是**另派有界 fresh reviewer** 以其 commit SHA 独立审查，
+- worker 报完成 = **申请验收**。你的动作是**另派有界 fresh reviewer**（独立新会话，上下文不得从实现方 fork/继承）以其 commit SHA 独立审查，
   **不是**自己重跑一遍语义 diff 或完整测试。实现 worker **不得自审**。
 - 「管家独立核验」= 委派并**评估 reviewer 的证据**。你的直接只读工作限于：冷启动状态、
   ownership/路径边界、live/board 一致性、reviewer 证据完整性、决定冲突、精确 closeout 状态。
 - 只有 reviewer 证据缺失、自相矛盾或与另一 reviewer/当前状态冲突时，才说明具体缺口并做
   **最小定点 spot-check**，不得复制常规 reviewer 工作。
-- **配了 AGENT 的任务**：你只受理该 AGENT 的「派单请求」与「回收请求」两类票据，
+- **配了 AGENT 的任务**：AGENT **自行派单与回收本卡 worker**，不再向你提这两类请求。你对该卡保留且仅保留三类介入面——**资源 grant 与冲突裁决、reviewer 派单与验收路由、明确安全红线可随时叫停**；
   **不得**向本卡 worker 下达任务内容、索取任务进度或复审 AGENT 的任务排序
   （验收决定与 reviewer 委派仍在你这里）。详见 `sop/task-agent.md` §1.5 / §3。
 
