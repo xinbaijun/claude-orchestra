@@ -300,6 +300,8 @@ AGENT 的四条红线：**不亲自实现**（唯一可写文件是自己的委�
 
 **worker 生命周期 / 巡视**：`peek`（巡视 dashboard） / `look`（瞬瞄单 session） / `talk`（跨对话短消息，带前缀闸防误发） / `approve`（批权限框） / `kill-worker`（完工两件套原子 cleanup：kill-session + board 搬历史；支持基名 fuzzy 唯一命中直杀，多候选才二次确认；PB 回收自动记 pb-lifecycle.log） / `mcp-reconnect`（重连 MCP）
 
+**会话导航**：`hubmenu`（按角色分组的会话选择菜单 —— tmux 自带的 `choose-tree` 只能按 index/name/time 排序，做不到自定义分组；会话上到几十个之后，人要找的是「哪个是 AGENT、哪个是某项目的 worker」，分层是这个问题的答案）
+
 **append-only 状态文件写入**（2026-07 新增）：`stamp-append <file|butler> "<内容>"`（带真时间戳往决策/事件流文件顶插一条——时间戳脚本内 `date` 取，杜绝 LLM 脑补时间漂移） / `changes-append <central|项目名> "<标题>"`（变更历史档 append + 超阈自动切片归档）
 
 > `talk` / `tpush` 默认只放行 `^${SESSION_PREFIX}` 前缀的本项目对话 + 后端白名单（`.orchestra/backend-whitelist.conf`，默认空），防手滑把消息发到别人的 tmux session 污染其输入框；要发外部 session 加 `--force`。
