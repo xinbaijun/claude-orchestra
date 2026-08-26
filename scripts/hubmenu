@@ -130,8 +130,8 @@ AGENT_BASES=("${AGENT_BASES[@]%-AGENT}")
 # 兜底来源：委托书账本的文件名（= task-id = AGENT 基名剥 -AGENT，见 ORCHESTRA.md
 #   「两层状态与路由」tasks/ 行）。上面那份 live 名单是权威，但它只在 AGENT 还
 #   活着时有效——AGENT 一旦先于自己的 worker 被回收，那些 worker 会当场丢掉卡
-#   归属**并跳组**（`③ cat-mvp｜卡=meow-web-app｜boot-fix` 变成
-#   `④ 跨项目｜卡=-｜meow-web-app-boot-fix`，卡名被并回内容列）。
+#   归属**并跳组**（`③ acme-app｜卡=web-portal｜boot-fix` 变成
+#   `④ 跨项目｜卡=-｜web-portal-boot-fix`，卡名被并回内容列）。
 #   制度上 AGENT 不该先于 worker 被回收，所以这只是兜底：顺序万一反了、或卡已
 #   收尾而个别 worker 仍在飞时，归属照样读得出来。
 #   ⚠️ 兜底强度取决于账本文件名与 AGENT 会话基名一致；不一致的卡兜不住，而且
@@ -166,7 +166,7 @@ match_project_prefix() {
   [[ -n "$best" ]]
 }
 
-# tspawn 的 ownership token 不是“第一段单词”：cat-mvp / xiaohongmao-expo 这类
+# ownership token 不是「第一段单词」：acme-app / acme-mobile 这类
 # 项目段本身含 '-'。cross / sys 是显式保留前缀，项目段则取完整 token 的最长匹配。
 match_owner_prefix() {
   local value=$1
