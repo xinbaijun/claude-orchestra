@@ -18,10 +18,16 @@
 | `tpush <session> <prompt-file> [--force]` | 可靠投递多行 brief/返工单 | exact-first 目标解析；UTF-8/NUL/空内容校验；tmux buffer 字节回读；选择/忙态防误投；**提交不可确认则 fail closed** |
 | `talk <session> "<single-line>"` | 带来源标记的短消息 | 单行；多行转 `tpush`；与 `tpush` 共用同一可靠 transport |
 | `look <session> [N]` | 只读查看精确 session 末屏 | N 限 5–500；不改现场 |
+| `hubmenu` | 按角色分组的会话选择菜单 | 分组顺序 ① AGENT（含 charter 席）→ ② PB/service → ③ 各项目 worker → ④ 跨项目 → ⑤ 系统本体 → ⑥ 外部会话。归属解析的第一判据是会话前缀；**没有该前缀就整名进「内容」列，不做分段猜测** |
 | `approve <session>` | 只读代批其他 session 的权限确认框 | 只按 safe 清单；不安全项不自批 |
 | `kill-worker <session> "<summary>"` | **派单人验收后**回收 worker | 拒绝 manager/service/非本项目目标；exact/unique 解析；kill 后 board 搬历史；summary 必含状态 |
 | `revive <session>` | 便利救活既有会话 | until-loop 等 UI 真就绪 + 自动注册监督/board；**失败不构成 blocker**，默认路径仍是 fresh session 接手 |
 | `restart-chore [name] [--reload]` | service worker 重启 | `--reload` 模式不 kill 进程，只重载 prompt 模板 |
+
+> **为什么不用 tmux 自带的 `choose-tree`**：它只能按 index / name / time 排序
+> （man：`-O` 只接受这三种），**做不到自定义分组**。会话上到几十个之后，人要找的是
+> 「哪个是 AGENT、哪个是服务、哪个是某项目的 worker」，而不是「按名字排第几」——
+> 分层是这个问题的答案，`choose-tree` 结构上给不了。
 
 命令级 canonical SOP 见 `sop/{butler,dispatch,dispatch-prep,peek,revive,done,project-butler,project-closeout,task-agent,chore-monitor}.md`。
 

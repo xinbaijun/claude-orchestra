@@ -1,0 +1,534 @@
+#!/usr/bin/env bash
+# hubmenu — 按角色分组的 tmux 会话选择菜单
+#
+# 为什么不用 tmux 自带的 choose-tree：它只能按 index / name / time 排序
+#   （man：-O 只接受这三种），**做不到自定义分组**。会话上到几十个之后，
+#   人要找的是「哪个是 AGENT、哪个是服务、哪个是某项目的 worker」，
+#   而不是「按名字排第几」。分层是这个问题的答案，choose-tree 结构上给不了。
+#
+# 分组顺序：① AGENT（含立项共创席 charter） → ② PB / service → ③ 各项目 worker
+#
+# 归属解析的第一判据是**会话前缀**（$ORCH_SESSION_PREFIX）。没有该前缀的会话
+# 不做分段解析，整名进「内容」列 —— 否则外部会话里恰好长得像归属段的名字
+# 会被误判成本项目的活。这一条是硬的：**宁可不解析，不要编造归属。**
+#
+# 依赖：tmux ≥ 3.0、bash ≥ 4。项目段映射取 scripts/orchestra-env.sh 的单一
+# 真相源；取不到时自动降级（扁平单仓形态下没有项目段，仍按角色分组）。
+set -uo pipefail
+
+MODE=menu
+CLIENT=""
+GROUP=""
+PAGE=0
+while (($#)); do
+  case "$1" in
+    --print) MODE=print; shift ;;
+    --selector-tsv) MODE=selector; shift ;;
+    --group)
+      (($# >= 2)) || { echo "--group 缺少值" >&2; exit 2; }
+      GROUP="$2"; shift 2 ;;
+    --page)
+      (($# >= 2)) || { echo "--page 缺少值" >&2; exit 2; }
+      PAGE="$2"; shift 2 ;;
+    -h|--help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "未知参数: $1（用 -h 看用法）" >&2; exit 2 ;;
+    *)
+      [[ -z "$CLIENT" ]] || { echo "只能指定一个 client" >&2; exit 2; }
+      CLIENT="$1"; shift ;;
+  esac
+done
+[[ "$PAGE" =~ ^[0-9]+$ ]] || { echo "页码必须是非负整数: $PAGE" >&2; exit 2; }
+if [[ "$MODE" == selector ]] && [[ -n "$CLIENT" || -n "$GROUP" || "$PAGE" != 0 ]]; then
+  echo "--selector-tsv 不能与 client、--group 或 --page 合用" >&2
+  exit 2
+fi
+
+command -v tmux >/dev/null 2>&1 || { echo "找不到 tmux" >&2; exit 1; }
+
+ORCH_ROOT_DIR="${ORCH_WORKSPACE:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)}"
+# 项目段映射取 orchestra-env.sh 的单一真相源，不在本文件另立第二张表。
+if [[ -r "$ORCH_ROOT_DIR/scripts/orchestra-env.sh" ]]; then
+  # shellcheck source=orchestra-env.sh
+  source "$ORCH_ROOT_DIR/scripts/orchestra-env.sh" >/dev/null 2>&1 || true
+fi
+type orch_project_tag >/dev/null 2>&1 || orch_project_tag() { printf '%s\n' "${1//./-}"; }
+
+# 本项目会话前缀。分组的第一判据——没有这个前缀的会话不做归属解析，
+# 整名进「内容」列，避免把恰好长得像归属段的外部会话误判成本项目的活。
+PFX="${ORCH_SESSION_PREFIX:-}"
+
+
+TARGET=(); ITEM_TARGET=""
+if [[ -n "$CLIENT" ]]; then
+  TARGET=(-c "$CLIENT"); ITEM_TARGET="-c \"$CLIENT\" "
+elif [[ -n "${TMUX_PANE:-}" ]]; then
+  TARGET=(-t "$TMUX_PANE")
+fi
+
+SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+
+# display-menu 不会替超尺寸菜单滚动；它会整张拒绝显示。读取精确定向 client 的
+# 几何尺寸，查询失败时用保守默认值，保证 fallback 仍会分页而不是回到超大单表。
+CLIENT_WIDTH=80
+CLIENT_HEIGHT=24
+if [[ "$MODE" == menu ]]; then
+  geometry=""
+  if [[ -n "$CLIENT" ]]; then
+    geometry=$(tmux display-message -p -c "$CLIENT" \
+      '#{client_width}|#{client_height}' 2>/dev/null || true)
+  elif [[ -n "${TMUX_PANE:-}" ]]; then
+    geometry=$(tmux display-message -p -t "$TMUX_PANE" \
+      '#{window_width}|#{window_height}' 2>/dev/null || true)
+  fi
+  if [[ "$geometry" =~ ^([0-9]+)\|([0-9]+)$ ]]; then
+    CLIENT_WIDTH=${BASH_REMATCH[1]}
+    CLIENT_HEIGHT=${BASH_REMATCH[2]}
+  fi
+fi
+MENU_WIDTH_CAP=$((CLIENT_WIDTH - 4))
+MENU_HEIGHT_CAP=$((CLIENT_HEIGHT - 4))
+((MENU_WIDTH_CAP >= 36)) || MENU_WIDTH_CAP=36
+((MENU_HEIGHT_CAP >= 4)) || MENU_HEIGHT_CAP=4
+
+declare -A IS_PROJ=()
+for d in "$ORCH_ROOT_DIR"/*/; do
+  [ -e "${d}.git" ] || continue
+  d="${d%/}"
+  IS_PROJ["$(orch_project_tag "${d##*/}")"]=1
+done
+
+BASENAME_SED='s/-L[0-9]\+-F[0-9]\+$//'
+NOW=$(date +%s)
+
+mapfile -t RAW < <(tmux list-sessions \
+  -F '#{session_activity}|#{session_attached}|#{session_name}' 2>/dev/null | sort -rn)
+((${#RAW[@]})) || { echo "没有可列出的 tmux 会话" >&2; exit 1; }
+
+# Mac 本地选择器除了分组列还需要 tmux 的不可变身份。正常菜单路径不读取这些字段，
+# 只有显式 --selector-tsv 才做第二次只读快照；会话若恰好在两次快照间消失，输出阶段
+# 会跳过缺少身份的条目，客户端随后还会以 session_created 再做一次精确校验。
+declare -A META_ID=() META_CREATED=() META_WINDOWS=()
+if [[ "$MODE" == selector ]]; then
+  while IFS='|' read -r meta_name meta_id meta_created meta_windows; do
+    [[ -n "$meta_name" && "$meta_id" =~ ^\$[0-9]+$ &&
+       "$meta_created" =~ ^[0-9]+$ && "$meta_windows" =~ ^[0-9]+$ ]] || continue
+    META_ID["$meta_name"]=$meta_id
+    META_CREATED["$meta_name"]=$meta_created
+    META_WINDOWS["$meta_name"]=$meta_windows
+  done < <(tmux list-sessions \
+    -F '#{session_name}|#{session_id}|#{session_created}|#{session_windows}' 2>/dev/null)
+fi
+
+# 先扫一遍拿到所有在飞 AGENT 的基名，worker 靠它认「自己属于哪张卡」。
+declare -a AGENT_BASES=()
+for line in "${RAW[@]}"; do
+  b=$(printf '%s' "${line##*|}" | sed "$BASENAME_SED")
+  [[ "$b" == "$PFX"*-AGENT ]] && AGENT_BASES+=("${b#"$PFX"}")
+done
+AGENT_BASES=("${AGENT_BASES[@]%-AGENT}")
+
+# 兜底来源：委托书账本的文件名（= task-id = AGENT 基名剥 -AGENT，见 ORCHESTRA.md
+#   「两层状态与路由」tasks/ 行）。上面那份 live 名单是权威，但它只在 AGENT 还
+#   活着时有效——AGENT 一旦先于自己的 worker 被回收，那些 worker 会当场丢掉卡
+#   归属**并跳组**（`③ cat-mvp｜卡=meow-web-app｜boot-fix` 变成
+#   `④ 跨项目｜卡=-｜meow-web-app-boot-fix`，卡名被并回内容列）。
+#   制度上 AGENT 不该先于 worker 被回收，所以这只是兜底：顺序万一反了、或卡已
+#   收尾而个别 worker 仍在飞时，归属照样读得出来。
+#   ⚠️ 兜底强度取决于账本文件名与 AGENT 会话基名一致；不一致的卡兜不住，而且
+#   **不报错**——只会静默退回「卡列 -」，与存量旧名的表现完全一样，菜单上看不出
+#   区别。（2026-08-14 曾有 analytics-v2 一例，已由该卡 AGENT 改账本文件名对齐并
+#   复验；这里不再留具体反例，免得反例被修好后注释又变成自相矛盾。）
+#   只取文件名、不读内容；项目仓 docs/ai-state 是指回 ai-workflow/<project> 的
+#   软链，glob 这两处即覆盖全部账本，不会重复计入。
+for f in "$ORCH_ROOT_DIR"/docs/ai-workflow/tasks/*.md \
+         "$ORCH_ROOT_DIR"/docs/ai-workflow/*/tasks/*.md; do
+  [[ -e "$f" ]] || continue
+  n=${f##*/}; n=${n%.md}
+  [[ "$n" == README ]] && continue
+  AGENT_BASES+=("$n")
+done
+
+age_str() {
+  local m=$(( (NOW - $1) / 60 ))
+  if   (( m < 60 ));   then printf '%dm' "$m"
+  elif (( m < 1440 )); then printf '%dh' "$((m / 60))"
+  else                      printf '%dd' "$((m / 1440))"; fi
+}
+
+MATCHED_PROJECT=""; MATCHED_OWNER=""
+match_project_prefix() {
+  local value=$1 tag best=""
+  for tag in "${!IS_PROJ[@]}"; do
+    [[ "$value" == "$tag" || "$value" == "$tag-"* ]] || continue
+    ((${#tag} > ${#best})) && best=$tag
+  done
+  MATCHED_PROJECT=$best
+  [[ -n "$best" ]]
+}
+
+# tspawn 的 ownership token 不是“第一段单词”：cat-mvp / xiaohongmao-expo 这类
+# 项目段本身含 '-'。cross / sys 是显式保留前缀，项目段则取完整 token 的最长匹配。
+match_owner_prefix() {
+  local value=$1
+  case "$value" in
+    cross|cross-*) MATCHED_OWNER=cross; return 0 ;;
+    sys|sys-*) MATCHED_OWNER=sys; return 0 ;;
+  esac
+  if match_project_prefix "$value"; then
+    MATCHED_OWNER=$MATCHED_PROJECT
+    return 0
+  fi
+  MATCHED_OWNER=""
+  return 1
+}
+
+SCOPE=""; CARD=""; BODY=""; ROLE=""
+split_name() {
+  local b a rest owner agent_base="" agent_stem charter_stem charter_task
+  ROLE=""
+  # 第一判据：会话前缀（`${ORCH_SESSION_PREFIX}`）。没有它就不是 本项目的会话，
+  # 直接整名进内容列——不能再按段去猜归属，否则 some-external-session 这种
+  # 恰好长得像归属段的外部会话会被误判成 本项目自己的活。
+  if [[ "$1" != "$PFX"* ]]; then
+    SCOPE="-"; CARD="-"; BODY="$1"; return
+  fi
+  b="${1#"$PFX"}"
+  SCOPE="-"; CARD="-"; BODY="$b"
+
+  # sop/task-agent.md §2 规定立项调研席采用末尾 `-charter` 的 canonical 命名形态。
+  # 正式 task-id 可与 charter 基名不同，所以不把这段临时名字填进「卡」列；
+  # 它以 CHARTER:<共创主题> 留在「内容」列，但与正式 AGENT 同组。只认合法归属前缀
+  # 与非空主题，避免把 external-charter 或普通内容名当成这个角色。
+  if [[ "$b" == *-charter ]]; then
+    charter_stem=${b%-charter}
+    if match_owner_prefix "$charter_stem"; then
+      charter_task=${charter_stem#"$MATCHED_OWNER"}; charter_task=${charter_task#-}
+      if [[ -n "$charter_task" ]]; then
+        SCOPE=$MATCHED_OWNER; CARD="-"; BODY="CHARTER:$charter_task"; ROLE="CHARTER"
+        return
+      fi
+    fi
+  fi
+
+  case "$b" in
+    *-AGENT) agent_stem=${b%-AGENT}
+             if match_owner_prefix "$agent_stem"; then
+               SCOPE=$MATCHED_OWNER
+               CARD=${agent_stem#"$SCOPE"}; CARD=${CARD#-}
+               [[ -n "$CARD" ]] || CARD="-"
+             else
+               CARD=$agent_stem
+             fi
+             BODY="AGENT"; ROLE="AGENT"; return ;;
+    *-PB)    SCOPE="${b%-PB}"; CARD="-"; BODY="PB"; ROLE="PB"; return ;;
+    service) SCOPE="sys";     CARD="-"; BODY="service"; ROLE="service"; return ;;
+  esac
+
+  # AGENT 前缀也必须取最长匹配：同时存在 foo-AGENT 与 foo-bar-AGENT 时，
+  # foo-bar-check 明确属于后者。RAW 的活跃顺序不是命名优先级，不能拿先遇到的。
+  for a in "${AGENT_BASES[@]:-}"; do
+    [[ -n "$a" && "$b" == "$a-"* ]] || continue
+    ((${#a} > ${#agent_base})) && agent_base=$a
+  done
+  if [[ -n "$agent_base" ]]; then
+    if match_owner_prefix "$agent_base"; then owner=$MATCHED_OWNER
+    else owner="-"; fi
+    SCOPE=$owner
+    CARD=${agent_base#"$owner"}; CARD=${CARD#-}
+    [[ -n "$CARD" ]] || CARD="-"
+    rest="${b#"$agent_base"-}"
+    # cross/sys AGENT 的 worker 多一段完整「落地项目」，同样不能拿第一词猜。
+    if [[ ( "$SCOPE" == cross || "$SCOPE" == sys ) ]] && match_project_prefix "$rest"; then
+      SCOPE="$SCOPE>$MATCHED_PROJECT"
+      rest=${rest#"$MATCHED_PROJECT"}; rest=${rest#-}
+    fi
+    BODY="$rest"; return
+  fi
+
+  # PB/管家直接派出的普通 worker 只有 ownership token + 任务名，没有卡段。
+  # 完整 token 可确定项目归属，但无法也不应编造具体派单角色。
+  if match_owner_prefix "$b"; then
+    SCOPE=$MATCHED_OWNER; CARD="-"
+    BODY=${b#"$SCOPE"}; BODY=${BODY#-}
+    [[ -n "$BODY" ]] || BODY=$b
+    return
+  fi
+  SCOPE="-"; CARD="-"; BODY="$b"       # 存量旧名：整名进内容列，不硬切
+}
+
+declare -a G_AGENT=() G_PB=() G_CROSS=() G_SYS=() G_OTHER=()
+declare -A G_PROJ=() META_ATTACHED=()
+for line in "${RAW[@]}"; do
+  act="${line%%|*}"; rest="${line#*|}"; att="${rest%%|*}"; real="${rest#*|}"
+  base=$(printf '%s' "$real" | sed "$BASENAME_SED")
+  split_name "$base"
+  META_ATTACHED["$real"]=$att
+  mark="  "; (( att > 0 )) && mark="✱ "
+  row="$SCOPE|$CARD|$BODY|$(age_str "$act")|$real|$mark"
+  case "$ROLE" in
+    AGENT|CHARTER) G_AGENT+=("$row"); continue ;;
+    PB|service) G_PB+=("$row");    continue ;;
+  esac
+  # 判据顺序：先看会话前缀（非本项目一律入 ⑥），再看归属段。顺序反了的话，
+  # 名字里恰好带 sys-/项目名 的外部会话会被捞进本项目的组。
+  key="${SCOPE#*>}"                    # cross>v31 归进 v31 组
+  if   [[ "$base" != "$PFX"* ]];      then G_OTHER+=("$row")
+  elif [[ -n "${IS_PROJ[$key]:-}" ]]; then G_PROJ["$key"]+="$row"$'\n'
+  elif [[ "$SCOPE" == cross* ]];      then G_CROSS+=("$row")
+  else                                     G_SYS+=("$row"); fi
+done
+
+# 先建立稳定的组 ID。菜单被选中后脚本会重新读取 live 会话，所以不能拿“第几个组”
+# 当身份；项目组用 proj:<归属段>，即使前后有组增删也不会串组。
+mapfile -t PROJ_LABELS < <(printf '%s\n' "${!G_PROJ[@]}" | sed '/^$/d' | sort)
+declare -a GROUP_IDS=() GROUP_LABELS=() GROUP_COUNTS=()
+add_group() {
+  local id=$1 label=$2 count=$3
+  ((count > 0)) || return 0
+  GROUP_IDS+=("$id"); GROUP_LABELS+=("$label"); GROUP_COUNTS+=("$count")
+}
+add_group agent '① AGENT / 委托书共创' "${#G_AGENT[@]}"
+add_group pb '② PB / service' "${#G_PB[@]}"
+for label in "${PROJ_LABELS[@]:-}"; do
+  [[ -n "$label" ]] || continue
+  mapfile -t items < <(printf '%s' "${G_PROJ[$label]}" | sed '/^$/d')
+  add_group "proj:$label" "③ $label" "${#items[@]}"
+done
+add_group cross '④ 跨项目' "${#G_CROSS[@]}"
+add_group sys '⑤ 系统本体' "${#G_SYS[@]}"
+add_group other '⑥ 外部会话' "${#G_OTHER[@]}"
+
+# 本地选择器消费的唯一分类接口。每行 11 个 TSV 字段：
+# group_id / group_label / session_id / session_created / session_name /
+# windows / attached / 归属 / 卡 / 内容 / 活跃时间。
+# group_id 与上面的菜单回调身份完全一致；顺序也与原生 hubmenu 顶层一致。
+selector_safe_field() {
+  [[ "$1" != *$'\t'* && "$1" != *$'\n'* && "$1" != *$'\r'* ]]
+}
+selector_emit_group() {
+  local group_id=$1 group_label=$2 row scope card body ago real mark
+  local session_id session_created windows attached field
+  shift 2
+  for row in "$@"; do
+    [[ -n "$row" ]] || continue
+    IFS='|' read -r scope card body ago real mark <<<"$row"
+    session_id=${META_ID[$real]:-}
+    session_created=${META_CREATED[$real]:-}
+    windows=${META_WINDOWS[$real]:-}
+    attached=${META_ATTACHED[$real]:-}
+    [[ -n "$session_id" && -n "$session_created" && -n "$windows" && -n "$attached" ]] || continue
+    for field in "$group_id" "$group_label" "$session_id" "$session_created" "$real" \
+                 "$windows" "$attached" "$scope" "$card" "$body" "$ago"; do
+      selector_safe_field "$field" || {
+        echo "会话字段含 TSV 不支持的控制字符: $real" >&2
+        exit 1
+      }
+    done
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$group_id" "$group_label" "$session_id" "$session_created" "$real" \
+      "$windows" "$attached" "$scope" "$card" "$body" "$ago"
+  done
+}
+
+if [[ "$MODE" == selector ]]; then
+  selector_emit_group agent '① AGENT / 委托书共创' "${G_AGENT[@]:-}"
+  selector_emit_group pb '② PB / service' "${G_PB[@]:-}"
+  for label in "${PROJ_LABELS[@]:-}"; do
+    [[ -n "$label" ]] || continue
+    mapfile -t items < <(printf '%s' "${G_PROJ[$label]}" | sed '/^$/d')
+    selector_emit_group "proj:$label" "③ $label" "${items[@]:-}"
+  done
+  selector_emit_group cross '④ 跨项目' "${G_CROSS[@]:-}"
+  selector_emit_group sys '⑤ 系统本体' "${G_SYS[@]:-}"
+  selector_emit_group other '⑥ 外部会话' "${G_OTHER[@]:-}"
+  exit 0
+fi
+
+# 会话字段均为 ASCII；✱ 只在固定前缀中出现。菜单模式按 client 宽度收缩各列，
+# 且 item() 会实际截断字段（printf 的最小宽度本身不会截断超长字符串）。
+dispw() { echo "${#1}"; }
+W1=4; W2=4; W3=8
+measure() {
+  local c1 c2 c3 w
+  IFS='|' read -r c1 c2 c3 _ _ _ <<<"$1"
+  [[ -n "$c1" ]] || return 0
+  w=$(dispw "$c1"); ((w > W1)) && W1=$w
+  w=$(dispw "$c2"); ((w > W2)) && W2=$w
+  w=$(dispw "$c3"); ((w > W3)) && W3=$w
+  return 0
+}
+for row in "${G_AGENT[@]:-}" "${G_PB[@]:-}" "${G_CROSS[@]:-}" "${G_SYS[@]:-}" "${G_OTHER[@]:-}"; do
+  [[ -n "$row" ]] && measure "$row"
+done
+for label in "${PROJ_LABELS[@]:-}"; do
+  [[ -n "$label" ]] || continue
+  while IFS= read -r row; do [[ -n "$row" ]] && measure "$row"; done <<<"${G_PROJ[$label]}"
+done
+
+SHRINK_REMAINDER=0
+shrink_column() { # $1=变量名 $2=最小值 $3=需缩短量
+  local name=$1 minimum=$2 over=$3 value room take
+  value=${!name}; room=$((value - minimum)); take=$over
+  ((take > room)) && take=$room
+  ((take < 0)) && take=0
+  printf -v "$name" '%d' "$((value - take))"
+  SHRINK_REMAINDER=$((over - take))
+}
+if [[ "$MODE" == menu ]]; then
+  over=$((W1 + W2 + W3 + 10 - MENU_WIDTH_CAP))
+  if ((over > 0)); then shrink_column W3 8 "$over"; over=$SHRINK_REMAINDER; fi
+  if ((over > 0)); then shrink_column W2 4 "$over"; over=$SHRINK_REMAINDER; fi
+  if ((over > 0)); then shrink_column W1 4 "$over"; over=$SHRINK_REMAINDER; fi
+fi
+
+clip_field() {
+  local value=$1 width=$2
+  if ((${#value} > width)); then printf '%s~' "${value:0:$((width - 1))}"
+  else printf '%s' "$value"; fi
+}
+fit_label() {
+  local value=$1 limit=$((MENU_WIDTH_CAP - 8))
+  ((limit >= 8)) || limit=8
+  if ((${#value} > limit)); then printf '%s~' "${value:0:$((limit - 1))}"
+  else printf '%s' "$value"; fi
+}
+
+# 以 '-' 开头的条目名 = 灰化不可选（仅 --print 的分组标题）；空名 = 分隔线。
+# ⚠️ display-menu 的第一个位置参数不能以 '-' 开头，最终调用前始终给 `--`。
+ARGS=()
+sep()   { ARGS+=("" "" ""); }
+head_() { ARGS+=("-$1" "" ""); }
+item() {
+  local c1 c2 c3 ago real mark
+  IFS='|' read -r c1 c2 c3 ago real mark <<<"$1"
+  c1=$(clip_field "$c1" "$W1")
+  c2=$(clip_field "$c2" "$W2")
+  c3=$(clip_field "$c3" "$W3")
+  ARGS+=("$(printf '%s%-*s %-*s %-*s %5s' "$mark" "$W1" "$c1" "$W2" "$c2" "$W3" "$c3" "$ago")" \
+         "" "switch-client ${ITEM_TARGET}-t \"=$real\"")
+}
+emit() {
+  local t="$1"; shift
+  local -a rows=(); local r
+  for r in "$@"; do [[ -n "$r" ]] && rows+=("$r"); done
+  ((${#rows[@]})) || return 0
+  head_ "$t"; for r in "${rows[@]}"; do item "$r"; done; sep
+}
+
+# --print 保留原有“一次看全”诊断形态；它不调用 display-menu，故不需要分页。
+if [[ "$MODE" == print ]]; then
+  emit "── ① AGENT / 前置委托书共创（${#G_AGENT[@]}）──" "${G_AGENT[@]:-}"
+  emit "── ② 项目管家 PB / 管家 service（${#G_PB[@]}）──" "${G_PB[@]:-}"
+  for label in "${PROJ_LABELS[@]:-}"; do
+    [[ -n "$label" ]] || continue
+    mapfile -t items < <(printf '%s' "${G_PROJ[$label]}" | sed '/^$/d')
+    emit "── ③ 项目 $label（${#items[@]}）──" "${items[@]}"
+  done
+  emit "── ④ 跨项目卡（未落具体项目）（${#G_CROSS[@]}）──" "${G_CROSS[@]:-}"
+  emit "── ⑤ 系统本体（${#G_SYS[@]}）──"               "${G_SYS[@]:-}"
+  emit "── ⑥ 外部会话（${#G_OTHER[@]}）──"             "${G_OTHER[@]:-}"
+  while ((${#ARGS[@]} >= 3)) && [[ -z "${ARGS[$(( ${#ARGS[@]} - 3 ))]}" ]]; do
+    ARGS=("${ARGS[@]:0:$(( ${#ARGS[@]} - 3 ))}")
+  done
+  printf '共 %d 个会话，%d 条目（列宽 %d/%d/%d）\n\n' \
+    "${#RAW[@]}" "$(( ${#ARGS[@]} / 3 ))" "$W1" "$W2" "$W3"
+  printf '   %-*s %-*s %-*s %5s\n' "$W1" 归属 "$W2" 卡 "$W3" 内容 活跃
+  for ((i = 0; i < ${#ARGS[@]}; i += 3)); do
+    if [[ -z "${ARGS[$i]}" ]]; then echo "   ────"
+    else printf ' %s\n' "${ARGS[$i]}"; fi
+  done
+  exit 0
+fi
+
+# 下面的命令会作为 display-menu 条目的第三元组，由 tmux 在用户选择后解析。
+# SELF / group ID / hook_client 都是不含空白的 tmux 路径或制度内 ID；%q 再做一层
+# shell 转义，run-shell -b 则避免打开下一级菜单时堵住当前 command queue。
+reopen_command() { # $1=group（空表示顶层） $2=page
+  local next_group=$1 next_page=$2 cmd word
+  printf -v cmd 'bash %q' "$SELF"
+  if [[ -n "$next_group" ]]; then
+    printf -v word '%q' "$next_group"; cmd+=" --group $word"
+  fi
+  cmd+=" --page $next_page"
+  if [[ -n "$CLIENT" ]]; then
+    printf -v word '%q' "$CLIENT"; cmd+=" $word"
+  fi
+  printf "run-shell -b '%s'" "$cmd"
+}
+
+add_action() { # $1=label $2=key $3=group $4=page
+  ARGS+=("$(fit_label "$1")" "$2" "$(reopen_command "$3" "$4")")
+}
+
+build_top_menu() {
+  local total=${#GROUP_IDS[@]} page_size pages start end i
+  ARGS=()
+  if ((total <= MENU_HEIGHT_CAP)); then page_size=$total
+  else page_size=$((MENU_HEIGHT_CAP - 2)); fi
+  ((page_size >= 1)) || page_size=1
+  pages=$(( (total + page_size - 1) / page_size ))
+  ((PAGE < pages)) || PAGE=$((pages - 1))
+  start=$((PAGE * page_size)); end=$((start + page_size))
+  ((end <= total)) || end=$total
+  for ((i = start; i < end; i++)); do
+    add_action "${GROUP_LABELS[$i]}（${GROUP_COUNTS[$i]}）" "" "${GROUP_IDS[$i]}" 0
+  done
+  if ((pages > 1)); then
+    ((PAGE > 0)) && add_action '← 上一页' p '' "$((PAGE - 1))"
+    ((PAGE + 1 < pages)) && add_action '下一页 →' n '' "$((PAGE + 1))"
+    MENU_TITLE="选择会话分组 $((PAGE + 1))/$pages"
+  else
+    MENU_TITLE='选择会话分组'
+  fi
+}
+
+GROUP_ROWS=()
+GROUP_TITLE=""
+load_group_rows() {
+  local project
+  case "$GROUP" in
+    agent) GROUP_ROWS=("${G_AGENT[@]}"); GROUP_TITLE='① AGENT / 委托书共创' ;;
+    pb)    GROUP_ROWS=("${G_PB[@]}");    GROUP_TITLE='② PB / service' ;;
+    cross) GROUP_ROWS=("${G_CROSS[@]}"); GROUP_TITLE='④ 跨项目' ;;
+    sys)   GROUP_ROWS=("${G_SYS[@]}"); GROUP_TITLE='⑤ 系统本体' ;;
+    other) GROUP_ROWS=("${G_OTHER[@]}"); GROUP_TITLE='⑥ 外部会话' ;;
+    proj:*)
+      project=${GROUP#proj:}
+      [[ -n "${G_PROJ[$project]+present}" ]] || return 1
+      mapfile -t GROUP_ROWS < <(printf '%s' "${G_PROJ[$project]}" | sed '/^$/d')
+      GROUP_TITLE="③ $project"
+      ;;
+    *) return 1 ;;
+  esac
+  ((${#GROUP_ROWS[@]} > 0))
+}
+
+build_group_menu() {
+  local total=${#GROUP_ROWS[@]} page_size pages start end i
+  ARGS=()
+  # “返回分组”永远占一行；需要分页时再为上一页/下一页各预留一行。
+  if ((total + 1 <= MENU_HEIGHT_CAP)); then page_size=$total
+  else page_size=$((MENU_HEIGHT_CAP - 3)); fi
+  ((page_size >= 1)) || page_size=1
+  pages=$(( (total + page_size - 1) / page_size ))
+  ((PAGE < pages)) || PAGE=$((pages - 1))
+  start=$((PAGE * page_size)); end=$((start + page_size))
+  ((end <= total)) || end=$total
+  for ((i = start; i < end; i++)); do item "${GROUP_ROWS[$i]}"; done
+  add_action '← 返回分组' b '' 0
+  if ((pages > 1)); then
+    ((PAGE > 0)) && add_action '← 上一页' p "$GROUP" "$((PAGE - 1))"
+    ((PAGE + 1 < pages)) && add_action '下一页 →' n "$GROUP" "$((PAGE + 1))"
+    MENU_TITLE="$GROUP_TITLE（$total） $((PAGE + 1))/$pages"
+  else
+    MENU_TITLE="$GROUP_TITLE（$total）"
+  fi
+}
+
+if [[ -n "$GROUP" ]] && load_group_rows; then
+  build_group_menu
+else
+  GROUP=""; PAGE=${PAGE:-0}; build_top_menu
+fi
+
+exec tmux display-menu "${TARGET[@]}" -T "$(fit_label "$MENU_TITLE")" -- "${ARGS[@]}"

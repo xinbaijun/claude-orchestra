@@ -141,6 +141,7 @@ install_launcher restart-chore            "$ORCH_ROOT/scripts/restart-chore"
 install_launcher peek                   "$ORCH_ROOT/scripts/peek"
 install_launcher approve                "$ORCH_ROOT/scripts/approve"
 install_launcher look                   "$ORCH_ROOT/scripts/look"
+install_launcher hubmenu       "$ORCH_ROOT/scripts/hubmenu"   # 按角色分组的会话选择菜单
 install_launcher talk                   "$ORCH_ROOT/scripts/talk"
 install_launcher kill-worker            "$ORCH_ROOT/scripts/kill-worker"
 install_launcher mcp-reconnect          "$ORCH_ROOT/scripts/mcp-reconnect"
