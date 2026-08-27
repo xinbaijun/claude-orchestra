@@ -64,20 +64,50 @@ for tool in jq tmux; do
   fi
 done
 
+# ── helper：进程身份校验（pidfile 存活判断的第三道，别省）───────────────
+#
+# `kill -0 $pid` 只证明**有个进程用着这个号**，不证明那是我们的进程。
+# PID 会被回收：daemon 挂掉之后，同一个号可能已经属于别人。这时
+#   · `status` 会报「在跑」——其实早死了
+#   · `stop`   会去 kill 一个无关进程 ——这才是真正危险的那一半
+#
+# 所以第三道判据是核对 cmdline 里确实有那个脚本。
+#
+# ⚠️ 匹配用 `scripts/<basename>` 而**不是绝对路径**：进程可能是以相对路径起的
+#   （`nohup bash scripts/sentinel-daemon`），那样 cmdline 里根本没有绝对路径，
+#   用绝对路径匹配会把活着的部件判成「没在跑」。带上 `scripts/` 目录段
+#   仍然足够特异，不会误命中别的进程。
+pid_is_ours() {
+  local pid="$1" want="$2" cmdline=""
+  if [[ -r "/proc/$pid/cmdline" ]]; then
+    # Linux：/proc 最准，参数间是 NUL，用 tr 摊平
+    cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+  else
+    # macOS / 无 /proc：退到 ps。够用，只是拿不到原始 argv 分隔
+    cmdline=$(ps -p "$pid" -o command= 2>/dev/null)
+  fi
+  [[ -n "$cmdline" ]] || return 1
+  case "$cmdline" in *"$want"*) return 0 ;; *) return 1 ;; esac
+}
+
+# 三道齐备才算活：pidfile 在 → 进程活 → cmdline 确实是那个脚本
+_alive_with_identity() {
+  local pf="$1" script="$2" pid
+  [[ -f "$pf" ]] || return 1
+  pid=$(cat "$pf" 2>/dev/null || echo "")
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  pid_is_ours "$pid" "scripts/$(basename "$script")"
+}
+
 # ── helper：检测 daemon 是否在跑 ─────
 daemon_alive() {
-  [[ -f "$PIDFILE" ]] || return 1
-  local pid
-  pid=$(cat "$PIDFILE" 2>/dev/null || echo 0)
-  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+  _alive_with_identity "$PIDFILE" sentinel-daemon
 }
 
 # ── helper：检测 keeper 是否在跑 ─────
 keeper_alive() {
-  [[ -f "$KEEPER_PIDFILE" ]] || return 1
-  local pid
-  pid=$(cat "$KEEPER_PIDFILE" 2>/dev/null || echo 0)
-  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+  _alive_with_identity "$KEEPER_PIDFILE" sentinel-daemon-keeper
 }
 
 # ── helper：取 PID 的 uptime（etime 格式）──
