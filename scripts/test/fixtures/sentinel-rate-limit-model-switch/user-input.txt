@@ -1,0 +1,4 @@
+❯ 帮我看看这个弹框怎么处理：Approaching rate limits / Switch to gpt-5.4-mini for lower credit usage? 选项是
+  1. Switch to gpt-5.4-mini
+  2. Keep current model
+  3. Keep current model (never show again)

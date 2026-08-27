@@ -23,6 +23,7 @@
 | `kill-worker <session> "<summary>"` | **派单人验收后**回收 worker | 拒绝 manager/service/非本项目目标；exact/unique 解析；kill 后 board 搬历史；summary 必含状态 |
 | `revive <session>` | 便利救活既有会话 | until-loop 等 UI 真就绪 + 自动注册监督/board；**失败不构成 blocker**，默认路径仍是 fresh session 接手 |
 | `restart-chore [name] [--reload]` | service worker 重启 | `--reload` 模式不 kill 进程，只重载 prompt 模板 |
+| `check-project-onboarding <project>` | 新被管项目 / PB bootstrap 前的**只读**预检 | 检 git root 独立性、slash 命令可解析、状态层目录、ignore 规则等；只报不改 |
 
 > **为什么不用 tmux 自带的 `choose-tree`**：它只能按 index / name / time 排序
 > （man：`-O` 只接受这三种），**做不到自定义分组**。会话上到几十个之后，人要找的是

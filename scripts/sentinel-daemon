@@ -6,6 +6,12 @@
 # 运行时参数（ORCH_*）——同目录 orchestra-env.sh 单点求值
 # shellcheck source=/dev/null
 source "$(dirname "$(readlink -f "$0")")/orchestra-env.sh"
+# 两族对话框处理要读 PROMPT_TRANSPORT_STATE 判断当前是不是 choice 态，
+# 该变量由 transport 库维护——这里 source 它，不另立第二份界面分类。
+_PT_LIB="$(dirname "$(readlink -f "$0")")/prompt-transport.sh"
+[[ -f "$_PT_LIB" ]] || _PT_LIB="$ORCH_ROOT/scripts/prompt-transport.sh"
+# shellcheck source=prompt-transport.sh
+[[ -f "$_PT_LIB" ]] && source "$_PT_LIB"
 
 set -uo pipefail
 
@@ -63,7 +69,37 @@ trap cleanup TERM INT EXIT
 
 log_line "daemon 启动 pid=$$ source=tmux-name-suffix"
 
-PERM_FRAME_REGEX='Do you want to proceed\?|Yes, and don.t ask again|Yes, allow all edits during this session|❯[[:space:]]+1\.[[:space:]]Yes|❯[[:space:]]+2\.[[:space:]]No'
+# 权限框识别。两点变化值得注意：
+#  ① 加了另一种 CLI 的措辞（Would you like to run the following command?）
+#  ② 选项标记 ❯ 与 › 都要认 —— 不同 CLI / 不同版本用的符号不一样，
+#     只认一种会让另一种的权限框整个从检测底下漏过去
+PERM_FRAME_REGEX='Do you want to proceed\?|Would you like to run the following command\?|Yes, and don.t ask again|Yes, allow all edits.*during this session|(›|❯)[[:space:]]+1\.[[:space:]]Yes|(›|❯)[[:space:]]+2\.[[:space:]]No'
+# 撞框正文类型（用于把 Bash/Edit 类包装框与纯权限框分开）
+FRAME_KIND_REGEX='Bash command|Run this command|Edit file|Write file|Make this edit'
+# 权限框页脚（框仍在的旁证之一）
+PERM_FOOTER_REGEX='Esc to cancel|Tab to amend|to run in background'
+
+# ── 两类「非权限框」的模态菜单 ─────────────────────────────────────────────
+# 它们不是权限审批框，但同样会把 worker 停在那里等人。必须先于通用的
+# L0 blanket-yes 被隔离出来——否则「见框就 Enter」会替用户选中高亮项，
+# 而这两个菜单的默认高亮项都不是我们想要的那个。
+# 语义或当前 frame 无法证明时一律 fail closed，不猜。
+
+# ① Additional safety checks：只选 Keep waiting（不降级到快模型）
+ADDITIONAL_SAFETY_TITLE='Additional safety checks'
+ADDITIONAL_SAFETY_BODY='This request requires additional safety checks'
+ADDITIONAL_SAFETY_OPT1='1. Retry with a faster model'
+ADDITIONAL_SAFETY_OPT2='2. Keep waiting'
+ADDITIONAL_SAFETY_OPT3='3. Learn more'
+ADDITIONAL_SAFETY_LOG=$ORCH_VAR/sentinel/additional-safety-check.log
+
+# ② Approaching rate limits 换模型菜单：只选 Keep current model
+#    不切小模型、也不选 never show again（后者会永久关掉这个提示）
+RATE_LIMIT_MODEL_TITLE='Approaching rate limits'
+RATE_LIMIT_MODEL_BODY_RE='Switch to [A-Za-z0-9._-]+ for lower credit usage\?'
+RATE_LIMIT_MODEL_OPT2='2. Keep current model'
+RATE_LIMIT_MODEL_OPT3='3. Keep current model (never show again)'
+RATE_LIMIT_MODEL_LOG=$ORCH_VAR/sentinel/rate-limit-model-switch.log
 
 # ── tier + throttle 表（trust L0-L2 对齐 F0-F4 起点）────
 # 后缀编码 trust × tier：${ORCH_SESSION_PREFIX}foo-L<n>-F<n>；service worker 同模式（chore-runner-L0-F0）
@@ -363,6 +399,363 @@ retier_worker() {
 
 # classify_frame — capture 末 20 行三档分类，输出 "<present>|<kind>"
 # kind ∈ bash|edit|permission|""  （参 chore-monitor-tick detect_frame）
+frame_scan_window() {
+  local t="$1"
+  if echo "$t" | tail -15 | grep -qE "$PERM_FRAME_REGEX|$FRAME_KIND_REGEX"; then echo 15; return; fi
+  if echo "$t" | tail -20 | grep -qE "$PERM_FOOTER_REGEX"; then echo 30; return; fi
+  echo 15
+}
+
+perm_frame_present() {
+  local t="$1"
+  # idle composer 是更强的反证；随后只认权限框自身文案/Yes-No 选项锚，不能把任意 choice
+  # （尤其 usage-limit 菜单）升级成 generic permission。
+  echo "$t" | tail -10 | grep -qE "$IDLE_CURSOR_REGEX" && return 1
+  local w; w=$(frame_scan_window "$t")
+  echo "$t" | tail -"$w" | grep -qE "$PERM_FRAME_REGEX"
+}
+
+additional_safety_candidate_present() {
+  local frame
+  frame=$(printf '%s\n' "$1" | tail -24)
+  printf '%s\n' "$frame" | grep -qE \
+    '^[[:space:]]*Additional safety checks[[:space:]]*$|This request requires additional safety checks|^[[:space:]]*(›|❯|>)[[:space:]]*2\.[[:space:]]*Keep waiting[[:space:]]*$|^[[:space:]]*2\.[[:space:]]*Keep waiting[[:space:]]*$'
+}
+
+additional_safety_frame_state() {
+  local frame
+  frame=$(printf '%s\n' "$1" | tail -24 | prompt_transport_strip_ansi)
+  # 先复用 Codex transport 对当前 choice UI 的保守分类；ready/busy/typed/unknown 一律不升级。
+  prompt_transport_classify "$frame" "" >/dev/null 2>&1 || true
+  [[ "$PROMPT_TRANSPORT_STATE" == "choice" ]] || return 1
+  printf '%s\n' "$frame" | awk \
+    -v title="$ADDITIONAL_SAFETY_TITLE" \
+    -v body="$ADDITIONAL_SAFETY_BODY" \
+    -v opt1="$ADDITIONAL_SAFETY_OPT1" \
+    -v opt2="$ADDITIONAL_SAFETY_OPT2" \
+    -v opt3="$ADDITIONAL_SAFETY_OPT3" '
+    function trim(s) {
+      sub(/^[[:space:]]+/, "", s)
+      sub(/[[:space:]]+$/, "", s)
+      return s
+    }
+    function unmark(s) {
+      s=trim(s)
+      sub(/^(›|❯|>)[[:space:]]+/, "", s)
+      return s
+    }
+    function marked(s) {
+      s=trim(s)
+      return s ~ /^(›|❯|>)[[:space:]]+/
+    }
+    {
+      raw[NR]=$0
+      text=trim($0)
+      if ($0 ~ /^[[:space:]]*Additional safety checks[[:space:]]*$/) {
+        title_count++; title_line=NR
+      }
+      if (unmark($0) == opt1) { opt1_count++; opt1_line=NR; if (marked($0)) { selected=1; marks++ } }
+      if (unmark($0) == opt2) { opt2_count++; opt2_line=NR; if (marked($0)) { selected=2; marks++ } }
+      if (unmark($0) == opt3) { opt3_count++; opt3_line=NR; if (marked($0)) { selected=3; marks++ } }
+    }
+    END {
+      if (title_count != 1 || opt1_count != 1 || opt2_count != 1 || opt3_count != 1) exit 1
+      if (!(title_line < opt1_line && opt1_line < opt2_line && opt2_line < opt3_line)) exit 1
+      if (opt3_line - title_line > 16) exit 1
+
+      body_text=""
+      for (i=title_line+1; i<opt1_line; i++) {
+        piece=trim(raw[i])
+        if (piece != "") body_text=body_text " " piece
+      }
+      if (index(body_text, body) == 0) exit 1
+
+      numbered=0
+      for (i=title_line; i<=opt3_line; i++) {
+        piece=trim(raw[i])
+        sub(/^(›|❯|>)[[:space:]]+/, "", piece)
+        if (piece ~ /^[0-9]+\.[[:space:]]+/) numbered++
+      }
+      if (numbered != 3 || marks > 1) exit 1
+
+      footer=0; status=0
+      for (i=opt3_line+1; i<=NR; i++) {
+        piece=trim(raw[i])
+        if (piece == "") continue
+        if (piece ~ /^Press enter to confirm or esc to (go back|cancel)$/ && footer == 0) { footer=1; continue }
+        if (piece ~ /^gpt-[[:alnum:]._-]+[[:space:]]+[^[:space:]]+[[:space:]]+·[[:space:]]+\/.*$/ && status == 0) { status=1; continue }
+        exit 1
+      }
+      if (marks == 1) print selected; else print "none"
+    }
+  '
+}
+
+additional_safety_log() {
+  printf '[%s] target=%s detected=%s action=keep_waiting result=%s\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" "$3" >> "$ADDITIONAL_SAFETY_LOG"
+  log_line "additional-safety: target=$1 detected=$2 action=keep_waiting result=$3"
+}
+
+handle_additional_safety_check() {
+  local session="$1" tail="$2" target="$3"
+  local base; base=$(worker_base "$session")
+
+  if ! additional_safety_candidate_present "$tail"; then
+    unset 'ADDITIONAL_SAFETY_LATCH[$base]'
+    return 1
+  fi
+
+  ENTRY_STATE_FRAME_PRESENT["$session"]=true
+  ENTRY_STATE_FRAME_KIND["$session"]="additional-safety"
+
+  local selected
+  if ! selected=$(additional_safety_frame_state "$tail"); then
+    additional_safety_log "$target" "candidate_incomplete" "fail_closed"
+    return 0
+  fi
+  if [[ ! "$selected" =~ ^[123]$ ]]; then
+    additional_safety_log "$target" "exact_no_unique_highlight" "fail_closed"
+    return 0
+  fi
+
+  # fingerprint 只取规范化的精确菜单语义，不含滚屏、状态计时或当前 marker。
+  # 同一菜单动作失败后即使高亮从 1/3 移到 2，跨 tick 也不会再次 Enter。
+  local episode_fingerprint
+  episode_fingerprint=$(printf '%s\n%s\n%s\n%s\n%s\n' \
+    "$ADDITIONAL_SAFETY_TITLE" "$ADDITIONAL_SAFETY_BODY" \
+    "$ADDITIONAL_SAFETY_OPT1" "$ADDITIONAL_SAFETY_OPT2" "$ADDITIONAL_SAFETY_OPT3" \
+    | sha1sum | cut -c1-12)
+  if [[ "${ADDITIONAL_SAFETY_LATCH[$base]:-}" == "$episode_fingerprint" ]]; then
+    return 0
+  fi
+
+  local pane_mode
+  pane_mode=$(tmux display-message -t "$target" -p '#{pane_in_mode}' 2>/dev/null || echo unknown)
+  if [[ "$pane_mode" != "0" ]]; then
+    additional_safety_log "$target" "exact_selected_$selected" "fail_closed_pane_mode"
+    return 0
+  fi
+
+  # 二次抓当前可见 pane；不使用 -S scrollback，且必须保持同一高亮才允许发第一个键。
+  local current current_selected
+  current=$(tmux capture-pane -t "$target" -p 2>/dev/null || true)
+  if ! current_selected=$(additional_safety_frame_state "$current") || [[ "$current_selected" != "$selected" ]]; then
+    additional_safety_log "$target" "exact_selected_$selected" "fail_closed_preverify"
+    return 0
+  fi
+
+  # 到这里才锁 episode：incomplete/stale/typed 候选不会阻止随后出现的真实完整菜单。
+  ADDITIONAL_SAFETY_LATCH["$base"]="$episode_fingerprint"
+
+  if [[ "$selected" == "1" || "$selected" == "3" ]]; then
+    local direction moved moved_selected
+    [[ "$selected" == "1" ]] && direction=Down || direction=Up
+    if ! tmux send-keys -t "$target" "$direction" 2>/dev/null; then
+      additional_safety_log "$target" "exact_selected_$selected" "fail_closed_direction_send"
+      return 0
+    fi
+    sleep 0.25
+    moved=$(tmux capture-pane -t "$target" -p 2>/dev/null || true)
+    if ! moved_selected=$(additional_safety_frame_state "$moved") || [[ "$moved_selected" != "2" ]]; then
+      additional_safety_log "$target" "exact_selected_$selected" "fail_closed_direction_verify"
+      return 0
+    fi
+  fi
+
+  # 高亮已被证明在 Keep waiting：本 episode 只发这一次 Enter。
+  if ! tmux send-keys -t "$target" Enter 2>/dev/null; then
+    additional_safety_log "$target" "exact_selected_2" "fail_closed_enter_send"
+    return 0
+  fi
+  sleep 0.6
+
+  local post
+  post=$(tmux capture-pane -t "$target" -p 2>/dev/null || true)
+  if [[ -z "${post//[[:space:]]/}" ]]; then
+    additional_safety_log "$target" "exact_selected_2" "unconfirmed_empty_capture"
+    return 0
+  fi
+  if additional_safety_candidate_present "$post" || additional_safety_frame_state "$post" >/dev/null; then
+    additional_safety_log "$target" "exact_selected_2" "fail_closed_candidate_still_present"
+    return 0
+  fi
+
+  additional_safety_log "$target" "exact_selected_2" "confirmed_cleared"
+  unset 'ADDITIONAL_SAFETY_LATCH[$base]'
+  return 0
+}
+
+rate_limit_model_candidate_present() {
+  local frame
+  frame=$(printf '%s\n' "$1" | tail -24)
+  printf '%s\n' "$frame" | grep -qE \
+    '^[[:space:]]*Approaching rate limits[[:space:]]*$|Switch to [A-Za-z0-9._-]+ for lower credit usage\?|^[[:space:]]*(›|❯|>)?[[:space:]]*2\.[[:space:]]*Keep current model[[:space:]]*$'
+}
+
+rate_limit_model_frame_state() {
+  local frame
+  frame=$(printf '%s\n' "$1" | tail -24 | prompt_transport_strip_ansi)
+  # 先复用 Codex transport 对当前 choice UI 的保守分类；ready/busy/typed/unknown 一律不升级。
+  prompt_transport_classify "$frame" "" >/dev/null 2>&1 || true
+  [[ "$PROMPT_TRANSPORT_STATE" == "choice" ]] || return 1
+  printf '%s\n' "$frame" | awk '
+    function trim(s) {
+      sub(/^[[:space:]]+/, "", s)
+      sub(/[[:space:]]+$/, "", s)
+      return s
+    }
+    function unmark(s) {
+      s=trim(s)
+      sub(/^(›|❯|>)[[:space:]]+/, "", s)
+      return s
+    }
+    function marked(s) {
+      s=trim(s)
+      return s ~ /^(›|❯|>)[[:space:]]+/
+    }
+    {
+      raw[NR]=$0
+      line=unmark($0)
+      if ($0 ~ /^[[:space:]]*Approaching rate limits[[:space:]]*$/) {
+        title_count++; title_line=NR
+      }
+      if (line ~ /^1\.[[:space:]]+Switch to [[:alnum:]._-]+([[:space:]][[:space:]].*)?$/) { opt1_count++; opt1_line=NR; if (marked($0)) { selected=1; marks++ } }
+      if (line ~ /^2\.[[:space:]]+Keep current model([[:space:]][[:space:]].*)?$/) { opt2_count++; opt2_line=NR; if (marked($0)) { selected=2; marks++ } }
+      if (line ~ /^3\.[[:space:]]+Keep current model \(never show again\)([[:space:]][[:space:]].*)?$/) { opt3_count++; opt3_line=NR; if (marked($0)) { selected=3; marks++ } }
+    }
+    END {
+      if (title_count != 1 || opt1_count != 1 || opt2_count != 1 || opt3_count != 1) exit 1
+      if (!(title_line < opt1_line && opt1_line < opt2_line && opt2_line < opt3_line)) exit 1
+      if (opt3_line - title_line > 16) exit 1
+
+      body_text=""
+      for (i=title_line+1; i<opt1_line; i++) {
+        piece=trim(raw[i])
+        if (piece != "") body_text=body_text " " piece
+      }
+      if (match(body_text, /Switch to [[:alnum:]._-]+ for lower credit usage\?/) == 0) exit 1
+      model=substr(body_text, RSTART, RLENGTH)
+      sub(/^Switch to /, "", model)
+      sub(/ for lower credit usage\?$/, "", model)
+      if (index(unmark(raw[opt1_line]) " ", "1. Switch to " model " ") != 1) exit 1
+
+      numbered=0
+      for (i=title_line; i<=opt3_line; i++) {
+        piece=trim(raw[i])
+        sub(/^(›|❯|>)[[:space:]]+/, "", piece)
+        if (piece ~ /^[0-9]+\.[[:space:]]+/) numbered++
+      }
+      if (numbered != 3 || marks > 1) exit 1
+
+      footer=0; status=0
+      for (i=opt3_line+1; i<=NR; i++) {
+        piece=trim(raw[i])
+        if (piece == "") continue
+        if (piece ~ /^Press enter to confirm or esc to (go back|cancel)$/ && footer == 0) { footer=1; continue }
+        if (piece ~ /^gpt-[[:alnum:]._-]+[[:space:]]+[^[:space:]]+[[:space:]]+·[[:space:]]+\/.*$/ && status == 0) { status=1; continue }
+        exit 1
+      }
+      if (marks == 1) print selected; else print "none"
+    }
+  '
+}
+
+rate_limit_model_log() {
+  printf '[%s] target=%s detected=%s action=keep_current_model result=%s\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" "$3" >> "$RATE_LIMIT_MODEL_LOG"
+  log_line "rate-limit-model: target=$1 detected=$2 action=keep_current_model result=$3"
+}
+
+handle_rate_limit_model_switch() {
+  local session="$1" tail="$2" target="$3"
+  local base; base=$(worker_base "$session")
+
+  if ! rate_limit_model_candidate_present "$tail"; then
+    unset 'RATE_LIMIT_MODEL_LATCH[$base]'
+    return 1
+  fi
+
+  ENTRY_STATE_FRAME_PRESENT["$session"]=true
+  ENTRY_STATE_FRAME_KIND["$session"]="rate-limit-model"
+
+  local selected
+  if ! selected=$(rate_limit_model_frame_state "$tail"); then
+    rate_limit_model_log "$target" "candidate_incomplete" "fail_closed"
+    return 0
+  fi
+  if [[ ! "$selected" =~ ^[123]$ ]]; then
+    rate_limit_model_log "$target" "exact_no_unique_highlight" "fail_closed"
+    return 0
+  fi
+
+  # fingerprint 只取规范化的精确菜单语义，不含滚屏、状态计时或当前 marker。
+  # 同一菜单动作失败后即使高亮从 1/3 移到 2，跨 tick 也不会再次 Enter。
+  local episode_fingerprint
+  episode_fingerprint=$(printf '%s\n%s\n%s\n%s\n' \
+    "$RATE_LIMIT_MODEL_TITLE" "$RATE_LIMIT_MODEL_BODY_RE" \
+    "$RATE_LIMIT_MODEL_OPT2" "$RATE_LIMIT_MODEL_OPT3" \
+    | sha1sum | cut -c1-12)
+  if [[ "${RATE_LIMIT_MODEL_LATCH[$base]:-}" == "$episode_fingerprint" ]]; then
+    return 0
+  fi
+
+  local pane_mode
+  pane_mode=$(tmux display-message -t "$target" -p '#{pane_in_mode}' 2>/dev/null || echo unknown)
+  if [[ "$pane_mode" != "0" ]]; then
+    rate_limit_model_log "$target" "exact_selected_$selected" "fail_closed_pane_mode"
+    return 0
+  fi
+
+  # 二次抓当前可见 pane；不使用 -S scrollback，且必须保持同一高亮才允许发第一个键。
+  local current current_selected
+  current=$(tmux capture-pane -t "$target" -p 2>/dev/null || true)
+  if ! current_selected=$(rate_limit_model_frame_state "$current") || [[ "$current_selected" != "$selected" ]]; then
+    rate_limit_model_log "$target" "exact_selected_$selected" "fail_closed_preverify"
+    return 0
+  fi
+
+  # 到这里才锁 episode：incomplete/stale/typed 候选不会阻止随后出现的真实完整菜单。
+  RATE_LIMIT_MODEL_LATCH["$base"]="$episode_fingerprint"
+
+  if [[ "$selected" == "1" || "$selected" == "3" ]]; then
+    local direction moved moved_selected
+    [[ "$selected" == "1" ]] && direction=Down || direction=Up
+    if ! tmux send-keys -t "$target" "$direction" 2>/dev/null; then
+      rate_limit_model_log "$target" "exact_selected_$selected" "fail_closed_direction_send"
+      return 0
+    fi
+    sleep 0.25
+    moved=$(tmux capture-pane -t "$target" -p 2>/dev/null || true)
+    if ! moved_selected=$(rate_limit_model_frame_state "$moved") || [[ "$moved_selected" != "2" ]]; then
+      rate_limit_model_log "$target" "exact_selected_$selected" "fail_closed_direction_verify"
+      return 0
+    fi
+  fi
+
+  # 高亮已被证明在 Keep current model：本 episode 只发这一次 Enter。
+  if ! tmux send-keys -t "$target" Enter 2>/dev/null; then
+    rate_limit_model_log "$target" "exact_selected_2" "fail_closed_enter_send"
+    return 0
+  fi
+  sleep 0.6
+
+  local post
+  post=$(tmux capture-pane -t "$target" -p 2>/dev/null || true)
+  if [[ -z "${post//[[:space:]]/}" ]]; then
+    rate_limit_model_log "$target" "exact_selected_2" "unconfirmed_empty_capture"
+    return 0
+  fi
+  if rate_limit_model_candidate_present "$post" || rate_limit_model_frame_state "$post" >/dev/null; then
+    rate_limit_model_log "$target" "exact_selected_2" "fail_closed_candidate_still_present"
+    return 0
+  fi
+
+  rate_limit_model_log "$target" "exact_selected_2" "confirmed_cleared"
+  unset 'RATE_LIMIT_MODEL_LATCH[$base]'
+  return 0
+}
+
 classify_frame() {
   local tail="$1"
   if [[ -z "$tail" ]]; then
@@ -406,6 +799,19 @@ verify_frame_still_present() {
   # tail -15 跟 classify_frame / 主 tick scope 一致防 pasted 历史文本假阳性
   v_tail=$(tmux capture-pane -t "$target" -p 2>/dev/null | tail -15)
   v_tail10=$(echo "$v_tail" | tail -10)
+
+  # scan → dispatch 之间画面可能刚好切成这两类模态菜单：通用路由必须让路，
+  # 无论菜单是否完整都留到下 tick 交给专用 handler —— generic 绝不对它们按 Enter。
+  # 少了这两条守卫就有竞态：scan 时看到的是权限框，dispatch 时已变成模态菜单，
+  # 而 generic 还按着「框还在」的判断把 Enter 送出去，替用户选中默认高亮项。
+  if additional_safety_candidate_present "$v_tail"; then
+    log_line "skip $session generic-verify switched-to-additional-safety"
+    return 1
+  fi
+  if rate_limit_model_candidate_present "$v_tail"; then
+    log_line "skip $session generic-verify switched-to-rate-limit-model"
+    return 1
+  fi
   # 反证不变量：末 10 行有 `❯ ` 空 cursor = cc 闲置无框（regex 容 NBSP，参 classify_frame 同款注释）
   if echo "$v_tail10" | grep -qE '^[^[:alnum:]]*❯[^[:alnum:]]*$'; then
     log_line "skip $session cc-idle (verify 时末 10 行有 ❯ 空 cursor，scan 时是 pasted/echo 假阳性)"
@@ -914,6 +1320,17 @@ nudge_stuck_frame() {
 
   [[ -n "$rtail" ]] || return
 
+  # 重绘可能恰好把这两类模态菜单带进当前画面：同样要在 generic 分类之前认领。
+  # 只接主循环、不接这里的话，被 nudge 救回来的框会直接落进 generic route。
+  if handle_additional_safety_check "$session" "$rtail" "$target"; then
+    log_line "🔧 nudge 救回 Additional safety checks $session → 专用 keep-waiting route"
+    return
+  fi
+  if handle_rate_limit_model_switch "$session" "$rtail" "$target"; then
+    log_line "🔧 nudge 救回 Approaching rate limits $session → 专用 keep-current-model route"
+    return
+  fi
+
   local fp_fk
   fp_fk=$(classify_frame "$rtail")
   if [[ "${fp_fk%%|*}" == "true" ]]; then
@@ -1233,7 +1650,16 @@ while true; do
 
     # ── 撞框路由（handle_frame 内部按 ENTRY_TRUST 派遣，不再传 target）─────
     # 收紧 scope + 加 cc 闲置反证不变量（参 classify_frame 同款防 pasted/grep 文本假阳性）
-    if ! echo "$tail" | tail -10 | grep -qE '^[^[:alnum:]]*❯[^[:alnum:]]*$' \
+    # ── 两类模态菜单先于通用撞框路由 ─────────────────────────────────
+    # 顺序是硬的。反过来的话 L0 档的 blanket-yes 会先替这两个菜单按 Enter，
+    # 而它们的默认高亮项都不是我们要的那个（safety 默认停在「换快模型」，
+    # rate-limit 默认停在「换模型」）。候选不完整时专用分支自己 fail closed，
+    # 不把它漏回通用路由。
+    if handle_additional_safety_check "$session" "$tail" "$target"; then
+      :
+    elif handle_rate_limit_model_switch "$session" "$tail" "$target"; then
+      :
+    elif ! echo "$tail" | tail -10 | grep -qE '^[^[:alnum:]]*❯[^[:alnum:]]*$' \
       && echo "$tail" | tail -15 | grep -qE "$PERM_FRAME_REGEX"; then
       handle_frame "$session" "$tail" "$now"
     else

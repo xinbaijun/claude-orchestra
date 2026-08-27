@@ -1,0 +1,10 @@
+  Select an option
+  Which model should this session use going forward?
+
+› 1. Use gpt-5.6-sol
+  2. Keep current model
+  3. Pick a different model
+
+  Press enter to confirm or esc to go back
+
+  gpt-5.6-sol xhigh · /srv/acme-app

@@ -1,0 +1,9 @@
+  Choose the preferred retry behavior
+
+  1. Retry now
+› 2. Keep waiting
+  3. Cancel
+
+  Press enter to confirm or esc to go back
+
+  gpt-5.6-sol xhigh · /srv/acme-app

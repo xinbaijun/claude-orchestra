@@ -1,0 +1,10 @@
+  ⎿  $ cat notes/rate-limit-dialog.txt
+     Approaching rate limits
+     Switch to gpt-5.4-mini for lower credit usage?
+     1. Switch to gpt-5.4-mini
+     2. Keep current model
+     3. Keep current model (never show again)
+
+✻ Thinking…
+
+  esc to interrupt

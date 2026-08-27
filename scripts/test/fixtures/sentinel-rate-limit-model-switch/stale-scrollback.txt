@@ -1,0 +1,12 @@
+  Approaching rate limits
+  Switch to gpt-5.4-mini for lower credit usage?
+
+› 1. Switch to gpt-5.4-mini                 Small, fast, and cost-efficient model for simpler coding tasks.
+  2. Keep current model
+  3. Keep current model (never show again)  Hide future rate limit reminders about switching models.
+
+• Kept current model. Continuing with the previous request.
+
+  设备证据链分析继续进行中，正在核对 manifest……
+
+❯
