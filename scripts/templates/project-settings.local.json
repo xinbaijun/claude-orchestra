@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(${GIT_WRAPPER} status:*)",
+      "Bash(${GIT_WRAPPER} log:*)",
+      "Bash(${GIT_WRAPPER} diff:*)",
+      "Bash(${GIT_WRAPPER} show:*)",
+      "Bash(${GIT_WRAPPER} branch:*)",
+      "Bash(${GIT_WRAPPER} ls-files:*)",
+      "Bash(${GIT_WRAPPER} add-commit:*)",
+      "Bash(command grep:*)",
+      "Bash(tmux ls)",
+      "Bash(tmux capture-pane:*)",
+      "Bash(tmux display-message:*)",
+      "Bash(look:*)",
+      "Bash(talk:*)",
+      "Bash(tpush:*)",
+      "Bash(jsonl:*)",
+      "Bash(board:*)",
+      "Bash(changes-append:*)",
+      "Bash(worker-finalize-board:*)",
+      "Bash(worker-closeout-scan:*)",
+      "Bash(date:*)"
+    ]
+  },
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt|idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "printf '\\a' > /dev/tty 2>/dev/null || printf '\\a' >&2 2>/dev/null || true"
+          }
+        ]
+      }
+    ]
+  }
+}

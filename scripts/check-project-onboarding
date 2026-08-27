@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# check-project-onboarding — 新被管项目 / PB bootstrap 前的只读 onboarding preflight
+#
+# 用法: bash scripts/check-project-onboarding <仓名>
+#   <仓名> = 工作区根下的项目目录名(单个、精确),如 acme-app。
+#
+# 语义(2026-08-03 立,背景：一次 PB 启动时 slash 命令解析失败):
+# - 只读:本脚本不写任何文件、不改任何 Git/tmux/runtime 状态,只报告 PASS/FAIL。
+# - 单项目:一次只检查一个显式点名的项目,不枚举、不批量扫其他仓。
+# - fail closed:任何一项检查不满足或依赖缺失,整体 FAIL(exit 非 0)。
+# - 检查面 = PB 在该仓能被正常 bootstrap 的最小静态前提:
+#     1) 独立 Git root;
+#     2) 三加载入口(CLAUDE.md@FLEET.md / AGENTS.md / FLEET.md);
+#     3) tracked .claude/commands 相对软链且 resolve 到 工作区根 commands;
+#     4) 本机 settings seed 有效且用现行公开接口(拒收退役命令名),且被项目 .gitignore 排除;
+#     5) 工作区根 .gitignore 有该仓的精确锚根 ignore 行;
+#     6) 编队项目状态层三件套存在。
+set -euo pipefail
+
+_SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ORCH_ROOT="${ORCH_ROOT:-$(dirname -- "$_SELF_DIR")}"
+
+usage() {
+  echo "用法: check-project-onboarding <仓名>   # 工作区根下单个项目目录名,如 acme-app" >&2
+}
+
+if [ "$#" -ne 1 ]; then
+  usage
+  exit 2
+fi
+PROJ_NAME="$1"
+case "$PROJ_NAME" in
+  ""|*/*|.|..|-*)
+    echo "❌ 仓名必须是 工作区根下的单层目录名(不含 /、不以 - 开头): '$PROJ_NAME'" >&2
+    exit 2
+    ;;
+esac
+
+PROJ="$ORCH_ROOT/$PROJ_NAME"
+
+PASS=0
+FAIL=0
+ok()   { PASS=$((PASS + 1)); printf 'ok   - %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf 'FAIL - %s\n' "$1"; }
+check() { # check <label> <cmd...>
+  local label="$1"; shift
+  if "$@" >/dev/null 2>&1; then ok "$label"; else bad "$label"; fi
+}
+
+# ── 0. 依赖与目标存在性(fail closed 前提)─────────────────────────
+command -v git >/dev/null 2>&1 || { echo "❌ 缺少 git,无法检查" >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "❌ 缺少 python3,无法校验 JSON" >&2; exit 1; }
+[ -d "$PROJ" ] || { echo "❌ 项目目录不存在: $PROJ" >&2; exit 1; }
+
+# ── 1. 独立 Git root ──────────────────────────────────────────────
+proj_top="$(git -C "$PROJ" rev-parse --show-toplevel 2>/dev/null || true)"
+proj_phys="$(cd -- "$PROJ" && pwd -P)"
+if [ -n "$proj_top" ] && [ "$proj_top" = "$proj_phys" ]; then
+  ok "独立 Git root: $PROJ_NAME 自身是 Git 仓根"
+else
+  bad "独立 Git root: $PROJ_NAME 自身是 Git 仓根(实际 toplevel='$proj_top')"
+fi
+root_top="$(git -C "$ORCH_ROOT" rev-parse --show-toplevel 2>/dev/null || true)"
+root_phys="$(cd -- "$ORCH_ROOT" && pwd -P)"
+if [ -n "$root_top" ] && [ "$root_top" = "$root_phys" ] && [ "$root_top" != "$proj_top" ]; then
+  ok "独立 Git root: 与 工作区根是两个不同 Git 仓"
+else
+  bad "独立 Git root: 与 工作区根是两个不同 Git 仓"
+fi
+
+# ── 2. 三加载入口 ─────────────────────────────────────────────────
+check "加载入口: FLEET.md 存在且非空" test -s "$PROJ/FLEET.md"
+check "加载入口: AGENTS.md 存在且非空" test -s "$PROJ/AGENTS.md"
+if [ -s "$PROJ/CLAUDE.md" ] && grep -Fq '@FLEET.md' "$PROJ/CLAUDE.md"; then
+  ok "加载入口: CLAUDE.md 存在且加载 @FLEET.md"
+else
+  bad "加载入口: CLAUDE.md 存在且加载 @FLEET.md"
+fi
+check "加载入口: CLAUDE.md 已 tracked" \
+  git -C "$PROJ" ls-files --error-unmatch CLAUDE.md
+
+# ── 3. Claude commands 软链 ───────────────────────────────────────
+CMD_LINK="$PROJ/.claude/commands"
+if [ -L "$CMD_LINK" ] && [ "$(readlink -- "$CMD_LINK")" = "../../.claude/commands" ]; then
+  ok "commands 软链: 是指向 ../../.claude/commands 的相对 symlink"
+else
+  bad "commands 软链: 是指向 ../../.claude/commands 的相对 symlink"
+fi
+cmd_resolved="$(cd -- "$CMD_LINK" 2>/dev/null && pwd -P || true)"
+root_cmds="$(cd -- "$ORCH_ROOT/.claude/commands" 2>/dev/null && pwd -P || true)"
+if [ -n "$cmd_resolved" ] && [ -n "$root_cmds" ] && [ "$cmd_resolved" = "$root_cmds" ]; then
+  ok "commands 软链: resolve 到 工作区根 .claude/commands"
+else
+  bad "commands 软链: resolve 到 工作区根 .claude/commands"
+fi
+check "commands 软链: 项目管家.md 可经软链发现" test -s "$CMD_LINK/项目管家.md"
+check "commands 软链: 已 tracked" \
+  git -C "$PROJ" ls-files --error-unmatch .claude/commands
+
+# ── 4. 本机 settings seed ─────────────────────────────────────────
+SEED="$PROJ/.claude/settings.local.json"
+check "settings seed: .claude/settings.local.json 存在" test -s "$SEED"
+check "settings seed: JSON 语法有效" python3 -m json.tool "$SEED"
+# 最小现行接口(与 scripts/templates/project-settings.local.json 同源)
+required_allow=(
+  'Bash(board:*)'
+  'Bash(talk:*)'
+  'Bash(tpush:*)'
+  'Bash(worker-finalize-board:*)'
+  'Bash(${GIT_WRAPPER} add-commit:*)'
+)
+for entry in "${required_allow[@]}"; do
+  check "settings seed: 含现行接口 $entry" grep -Fq "\"$entry\"" "$SEED"
+done
+# 退役命令名一律拒收(旧仓 seed 复制病防复发)
+retired_names=(
+  board_register board_set_summary board_refresh_timestamp board_move_to_history
+  board-upsert board-sweep board-drift-fix
+  myjsonl jsonl-status jsonl-audit proj-log work_log
+  restart-chore
+)
+if [ -s "$SEED" ]; then
+  seed_retired=""
+  for name in "${retired_names[@]}"; do
+    if grep -Eq "(^|[^[:alnum:]_-])${name}([^[:alnum:]_-]|$)" "$SEED"; then
+      seed_retired="$seed_retired $name"
+    fi
+  done
+  if [ -z "$seed_retired" ]; then
+    ok "settings seed: 不含退役命令名"
+  else
+    bad "settings seed: 不含退役命令名(命中:$seed_retired)"
+  fi
+else
+  bad "settings seed: 不含退役命令名(seed 缺失,无从判定)"
+fi
+check "settings seed: 项目 .gitignore 排除 .claude/settings.local.json" \
+  grep -Fxq '.claude/settings.local.json' "$PROJ/.gitignore"
+if git -C "$PROJ" ls-files --error-unmatch .claude/settings.local.json >/dev/null 2>&1; then
+  bad "settings seed: 未被 tracked(本机运行态不入库)"
+else
+  ok "settings seed: 未被 tracked(本机运行态不入库)"
+fi
+
+# ── 5. 工作区根锚根 ignore ────────────────────────────────────────
+check "工作区根 ignore: .gitignore 含精确锚根行 /$PROJ_NAME/" \
+  grep -Fxq "/$PROJ_NAME/" "$ORCH_ROOT/.gitignore"
+
+# ── 6. 编队项目状态层 ───────────────────────────────────────────
+STATE="$ORCH_ROOT/docs/ai-workflow/$PROJ_NAME"
+check "状态层: ai-workflow/$PROJ_NAME/ 存在" test -d "$STATE"
+for f in resume_here.md pending_questions.md pending_tests.md; do
+  check "状态层: $f 存在" test -e "$STATE/$f"
+done
+
+printf '# check-project-onboarding %s: PASS=%d FAIL=%d\n' "$PROJ_NAME" "$PASS" "$FAIL"
+if [ "$FAIL" -eq 0 ]; then
+  echo "✅ onboarding preflight PASS — $PROJ_NAME 可进入 PB bootstrap"
+  exit 0
+else
+  echo "❌ onboarding preflight FAIL — 先补齐上列 FAIL 项再 bootstrap PB"
+  exit 1
+fi
